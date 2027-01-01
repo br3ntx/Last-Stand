@@ -37,7 +37,7 @@ export const GUN = {
   fullSquadCoins: 15,
 };
 
-export type MonsterType = 'walker' | 'runner' | 'toadstool';
+export type MonsterType = 'walker' | 'runner' | 'toadstool' | 'puffball' | 'hugger';
 
 export const MONSTERS: Record<
   MonsterType,
@@ -47,6 +47,56 @@ export const MONSTERS: Record<
   walker: { hp: 5, speed: 2.6, radius: 0.55, coins: 4, bite: 1, scale: 1 },
   runner: { hp: 3, speed: 5.4, radius: 0.5, coins: 5, bite: 1, scale: 1 },
   toadstool: { hp: 130, speed: 1.55, radius: 1.35, coins: 60, bite: 6, scale: 0.95 },
+  /** Blows up when it dies. Slower than the walkers, so a crowd gathers around it. */
+  puffball: { hp: 10, speed: 2.1, radius: 0.8, coins: 10, bite: 2, scale: 1 },
+  /** Jumps over to the tanks and pumps them up. */
+  hugger: { hp: 16, speed: 3.6, radius: 0.8, coins: 15, bite: 1, scale: 1 },
+};
+
+/** A shield shows a number. Every bullet takes 1 off, however strong your guns are. */
+export const SHIELDS = {
+  /** What a bursting tank or a Puffball takes off at once: this many, or this share if that is more. */
+  blast: 5,
+  blastShare: 0.5,
+  /** Toadstools carry a bigger one. */
+  toadstool: 3,
+};
+
+export const PUFFBALL = {
+  /** How far the blast reaches. */
+  radius: 3.1,
+  /** Kills walkers and runners. Grows with the level, like their HP. */
+  damage: 30,
+};
+
+export const HUGGER = {
+  /** Jumps to the nearest tank once it gets this close. */
+  jumpZ: -15,
+  jumpTime: 0.55,
+  /** Seconds between pumps, and how much HP each adds, as a share of what the tank started with. */
+  pumpEvery: 0.5,
+  pump: 0.03,
+  /** A tank never gets past this many times its starting HP. */
+  most: 1.5,
+  /** This many fit on one tank. */
+  room: 3,
+};
+
+/** The zombies and the tanks trade places. Which levels do it is in levels.ts. */
+export const SWAP = {
+  /** Arrows flash for this long first. */
+  warn: 3,
+  /** Then the wall is down while everyone crosses. */
+  cross: 1.1,
+  /** The wall comes back up. */
+  rise: 0.4,
+  /** How long one zombie is in the air. They do not all jump at once. */
+  hop: 0.7,
+  /** No swap this close to a boss, in seconds. You only ever have one of them to worry about. */
+  bossGap: 5.5,
+  /** Endless mode: the first one, and the time between them. About every 3 waves. */
+  endlessFirst: 29,
+  endlessEvery: 37.5,
 };
 
 export const TANKS = {

@@ -56,6 +56,13 @@ export const LOOKS: Record<World, WorldLook> = {
   },
 };
 
+/** Pieces of a broken shield. Nobody on the bridge has one. */
+export const SHARDS: Record<Exclude<World, 'bridge'>, string[]> = {
+  desert: ['#a8e07a', '#3f9a56', '#1f6b4a', '#fff3d0'],
+  snow: ['#ffffff', '#dff8ff', '#8fe0ff', '#4fa0e0'],
+  neon: ['#ffffff', '#3df0e0', '#2a5fc8', '#7ff8ff'],
+};
+
 const mix = (a: string, b: string, k: number): string =>
   `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
 /** A blast of one color: a white flash, then light to dark. */

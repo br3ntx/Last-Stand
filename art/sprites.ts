@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as M from '../src/models.ts';
 import { bossModel } from '../src/bosses.ts';
+import * as mobs from '../src/mobs.ts';
 import { THEMES } from '../src/worlds.ts';
 const SS = 6;
 const gl = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, alpha: true });
@@ -43,6 +44,8 @@ function boss(id: any, f: number, n: number, lift: number, crouch = 0) {
 const geo: Record<string, () => THREE.BufferGeometry> = { soldier: M.soldierModel, walker: M.walkerModel, runner: M.runnerModel, toad: M.toadstoolModel, tank: M.looseTankModel, coin: M.coinModel, gun: M.gunModel };
 const made: Record<string, THREE.BufferGeometry> = {};
 const get = (k: string) => (made[k] ??= geo[k]());
+/** A mob in the outfit of one world. */
+const mob = (of: string, world: string) => (made[`${of}-${world}`] ??= (mobs as any)[of](world));
 function shroom(kind: string, tint: string) {
   const g = M.group(); const r = kind === 'spike' ? 0.9 : 1.6;
   M.add(g, M.lathe([[0.001, 0], [0.5, 0.03], [0.4, 0.5], [0.32, 1.3], [0.36, 2]], 12), '#efe2f2');
@@ -73,6 +76,8 @@ Object.assign(window, {
     for (let f = 0; f < n; f++) {
       const t = f / n; let r: THREE.Object3D;
       if (kind === 'boss') r = boss(o.id, o.freeze ?? f, o.freeze != null ? 8 : n, o.lifts ? o.lifts[f] : 0, o.crouch ? o.crouch[f] : 0);
+      else if (kind === 'mob') r = person(mob(o.of, o.world), 0, 0, Math.sin(t * T) * (o.sway ?? 0), 1 + Math.cos(t * T * 2) * (o.squash ?? 0), o.pitch ?? 0);
+      else if (kind === 'shield') { r = new THREE.Group(); const s = mesh(mob('shield', o.world)); s.position.set(0, o.up, 0.85); s.scale.setScalar(o.size); r.add(s); }
       else if (kind === 'rack') { r = new THREE.Group(); r.add(mesh(M.rackModel(o.look).geometry)); }
       else if (kind === 'shroom') { const q = 1 + Math.sin(t * T) * 0.05; r = person(shroom(o.cap, o.tint), 0, 0, Math.sin(t * T + 1) * 0.03, q); }
       else if (kind === 'prop') r = person(prop(o.id), 0, 0, Math.sin(t * T) * (o.sway ?? 0));

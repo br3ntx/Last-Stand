@@ -1,12 +1,12 @@
 // Draws the game as pixel art, looking straight down the road. The rules in sim.ts do not know or care.
-import { BOSS } from '../config.ts';
+import { BOSS, PUFFBALL, SWAP, type MonsterType } from '../config.ts';
 import { shortNumber, type FloatStyle } from '../format.ts';
 import type { View } from '../game.ts';
 import { LAYOUTS, type BossId, type Lane, type Level, type World } from '../levels.ts';
-import type { GameEvent, Sim, Tank } from '../sim.ts';
+import type { GameEvent, Monster, Sim, Swap, Tank } from '../sim.ts';
 import { dice, Scenery, TAU } from './scenery.ts';
 import { dressFor, hasSprite, loadSprites, sprite, spriteSize, write, type Ctx } from './sprites.ts';
-import { blast, LOOKS } from './worlds.ts';
+import { blast, LOOKS, SHARDS } from './worlds.ts';
 
 const INK = '#1b1036';
 /** Half the width of the road in pixels, and the whole bridge with its cables. */
@@ -19,12 +19,14 @@ const SPAWN_Z = -44;
 
 const RED = ['#ffffff', '#ffd0d8', '#ff5c7a', '#a01a50'];
 const AIR = ['#ffffff', '#e8ffb0', '#9dff3a', '#5a8fb0'];
+const PUFF = ['#ffffff', '#fff6a8', '#ffb52e', '#ff6a1c'];
+const HUGGER = ['#ffffff', '#c8fff0', '#4fd08a', '#12805e'];
 const SUIT = ['#ffffff', '#ffd0a0', '#ff7a1c', '#a03a10'];
 /** Bullets change color with each new gun: tip, middle, tail. */
 const SHOTS = [['#ffffff', '#ffd23d', '#ff8a1c'], ['#ffffff', '#c8ff5a', '#4fc81c'], ['#ffffff', '#7ff0ff', '#2a9af0'], ['#ffffff', '#ffb0f0', '#f03dc0']];
 
 interface Bit {
-  kind: 'chunk' | 'coin' | 'tank' | 'spark';
+  kind: 'chunk' | 'coin' | 'tank' | 'spark' | 'shard';
   x: number;
   y: number;
   /** How high above the road. */
@@ -92,6 +94,8 @@ export class PixelView implements View {
   private words: Words[] = [];
   private marks: Mark[] = [];
   private rings: Ring[] = [];
+  /** Light from exploding Puffballs. */
+  private blasts: { x: number; y: number; age: number }[] = [];
   private muzzles: { x: number; y: number; age: number }[] = [];
   private hits = new Map<number, number>();
   private shownHp = new Map<number, number>();
@@ -186,8 +190,17 @@ export class PixelView implements View {
     const best = size < 0.8 ? 's' : size < 1 ? 'm' : size > 1.3 ? 'x' : 'l';
     return hasSprite(`${who}_${best}`) ? `${who}_${best}` : `${who}_l`;
   }
-  private spores(type: 'walker' | 'runner', tint: number): string[] {
-    return blast((type === 'walker' ? this.look.walkers : this.look.runners)[tint % 3]);
+  /** The colors that fly out of a zombie. */
+  private spores(type: MonsterType, tint: number, outfit: World = this.world): string[] {
+    if (type === 'toadstool') return RED;
+    if (type === 'puffball') return PUFF;
+    if (type === 'hugger') return HUGGER;
+    return blast((type === 'walker' ? LOOKS[outfit].walkers : LOOKS[outfit].runners)[tint % 3]);
+  }
+  /** There is no bridge shield. In endless mode the bridge crowd carries the one that fits the road. */
+  private shieldOf(outfit: World): Exclude<World, 'bridge'> {
+    if (outfit !== 'bridge') return outfit;
+    return this.world === 'bridge' ? 'desert' : this.world;
   }
 
   reset(): void {
@@ -195,6 +208,7 @@ export class PixelView implements View {
     this.words = [];
     this.marks = [];
     this.rings = [];
+    this.blasts = [];
     this.muzzles = [];
     this.hits.clear();
     this.shownHp.clear();
@@ -222,6 +236,15 @@ export class PixelView implements View {
       this.bits.push({
         kind: 'spark', x, y, up: 0, vx: (Math.random() - 0.5) * 90, vy: 20 + Math.random() * 60, vup: 0, pull: 0,
         size: 1, age: 0, life: 0.12 + Math.random() * 0.14, colors: ['#ffffff', '#fff6a8', '#ffd23d', '#ff8a2a'],
+      });
+    }
+  }
+  private shards(x: number, y: number, up: number, colors: string[], count: number, speed: number): void {
+    if (this.bits.length > 420) return;
+    for (let i = 0; i < count; i++) {
+      this.bits.push({
+        kind: 'shard', x: x + (Math.random() - 0.5) * 14, y, up: up + (Math.random() - 0.5) * 12, vx: (Math.random() - 0.5) * speed * 2, vy: Math.random() * speed * 0.3, vup: speed * (0.4 + Math.random()), pull: speed * 6,
+        size: 2 + Math.floor(Math.random() * 3), age: 0, life: 0.45 + Math.random() * 0.25, colors: [colors[i % colors.length]],
       });
     }
   }
@@ -258,12 +281,50 @@ export class PixelView implements View {
           this.shake = Math.max(this.shake, 0.4);
           break;
         }
-        const colors = this.spores(event.type, event.tint);
-        this.puff(x, y, 13, colors, 8, 52, 3);
+        const colors = this.spores(event.type, event.tint, event.outfit);
+        // Its blast does the rest.
+        if (event.type === 'puffball') {
+          this.coins(x, y, event.coins ? 2 : 0, 40);
+          break;
+        }
+        this.puff(x, y, 13, colors, event.type === 'hugger' ? 14 : 8, 52, 3);
         if (Math.random() < 0.5) this.mark('goo', x, y, colors[3], 5);
         if (event.coins) this.coins(x, y, 1, 20);
         break;
       }
+      case 'shieldHit': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        if (event.hits > 1) this.say(`-${event.hits}`, x, y - (event.big ? 58 : 32), '#ffe06b', 'big', 0.7);
+        else if (Math.random() < 0.5) this.sparks(x, y - (event.big ? 22 : 12), 1);
+        break;
+      }
+      case 'shieldBreak': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        this.shards(x, y, event.big ? 24 : 13, SHARDS[this.shieldOf(event.outfit)], event.big ? 18 : 8, event.big ? 90 : 62);
+        break;
+      }
+      case 'puffballBlast': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        const far = PUFFBALL.radius * this.wide;
+        this.blasts.push({ x, y, age: 0 });
+        for (let i = 0; i < 3; i++) this.rings.push({ x, y, age: i * -0.03, color: ['#ffffff', '#ffd23d', '#ff8a2a'][i], speed: far * 3.6 });
+        this.puff(x, y, 14, PUFF, 20, far * 3.4, 6, 0.5);
+        this.mark('crack', x, y, this.look.crack, 4);
+        this.shake = Math.max(this.shake, 0.55);
+        break;
+      }
+      case 'swap':
+        this.shake = Math.max(this.shake, 0.45);
+        break;
+      case 'swapDone':
+        for (let y = this.sy(-1.8); sim.swap && y > BAR; y -= 30) this.puff(this.sx(sim.lanes[sim.swap.a].right), y, 2, this.look.dust, 4, 40, 2.5, 0.35);
+        break;
+      case 'hug':
+        this.puff(this.sx(event.x), this.sy(event.z), 10, HUGGER, 7, 45, 2.5);
+        break;
+      case 'pump':
+        this.say(`+${shortNumber(event.hp)}`, this.sx(event.x) + (Math.random() - 0.5) * 26, this.sy(event.z) - 34, '#6dffb0', 'small', 0.7);
+        break;
       case 'lost': {
         const [x, y] = [this.sx(event.x), this.sy(event.z)];
         this.puff(x, y, 14, SUIT, 10, 60, 3);
@@ -304,7 +365,7 @@ export class PixelView implements View {
       }
       case 'end':
         // Whoever is left falls apart when the big boss does.
-        if (event.won) for (const m of sim.monsters) this.puff(this.sx(m.x), this.sy(m.z), 13, m.type === 'toadstool' ? RED : this.spores(m.type, m.tint), 7, 60, 3.5);
+        if (event.won) for (const m of sim.monsters) this.puff(this.sx(m.x), this.sy(m.z), 13, this.spores(m.type, m.tint, m.outfit), 7, 60, 3.5);
         break;
       case 'bossArrives':
         this.say(event.final ? 'BOSS!' : 'WATCH OUT!', this.middle, this.h * 0.32, '#ff8a9a', 'big', 1.5);
@@ -324,6 +385,7 @@ export class PixelView implements View {
     this.words = age(this.words, 1);
     this.marks = age(this.marks, 1);
     this.rings = age(this.rings, 0.3);
+    this.blasts = age(this.blasts, 0.28);
     this.muzzles = age(this.muzzles, 0.05);
     for (const b of this.bits) {
       if (b.age < 0) continue;
@@ -404,7 +466,7 @@ export class PixelView implements View {
     }
   }
 
-  private drawRoad(): void {
+  private drawRoad(sim: Sim): void {
     const { ctx, scenery, middle, h, time } = this;
     const { world, look } = this;
     scenery.ground(ctx, world, this.w, h, middle, time);
@@ -423,20 +485,76 @@ export class PixelView implements View {
     }
     // Lane lines near the squad, and a low wall further up that keeps the lanes apart.
     const wallEnd = Math.round(this.sy(-1.8));
+    const { swap } = sim;
     for (let i = 0; i < this.lanes.length - 1; i++) {
       const x = Math.round(this.sx(this.lanes[i].right));
       for (let y = h - 15; y > wallEnd + 12; y -= 26) {
         this.box(x - 2, y, 4, 15, look.line[0]);
         this.box(x + 1, y, 1, 15, look.line[1]);
       }
-      for (let y = wallEnd - 22; y > -22; y -= 22) {
+      const moves = swap?.a === i;
+      for (let y = wallEnd - 22, n = 0; y > -22; y -= 22, n++) {
+        const up = moves ? this.wallUp(swap, n) : 1;
+        // The slot it sinks into.
+        if (up < 1) this.box(x - 1, y + 1, 4, 20, 'rgb(27 16 54 / .55)');
+        if (up <= 0) continue;
         ctx.fillStyle = 'rgb(27 16 54 / .35)';
-        ctx.fillRect(x + 4, y, 3, 22);
-        sprite(ctx, 'divider', 0, x, y);
+        ctx.fillRect(x + 4, y, Math.ceil(3 * up), 22);
+        if (up === 1) sprite(ctx, 'divider', 0, x, y);
+        else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x - 10, y, 20, 22);
+          ctx.clip();
+          sprite(ctx, 'divider', 0, x, y + Math.round(22 * (1 - up)));
+          ctx.restore();
+        }
       }
+      if (moves && this.wallUp(swap, 0) < 0.5) continue;
       sprite(ctx, 'lamp', 0, x, wallEnd);
-      if (Math.sin(time * 5) > -0.3) scenery.glow(ctx, x, wallEnd, 14, '#ffd23d', 0.5);
+      if (moves) {
+        // Flashes red while the arrows do.
+        if (Math.floor(time * 8) % 2) scenery.glow(ctx, x, wallEnd, 22, '#ff4a5d', 0.9);
+      } else if (Math.sin(time * 5) > -0.3) scenery.glow(ctx, x, wallEnd, 14, '#ffd23d', 0.5);
     }
+  }
+
+  /** How much of piece n of the moving wall sticks out, 0 to 1. It drops and rises from the squad's end first. */
+  private wallUp(swap: Swap, n: number): number {
+    const part = (from: number, length: number) => Math.min(1, Math.max(0, (swap.time - from - n * 0.018) / length));
+    if (swap.phase === 'warn') return 1 - part(SWAP.warn - 0.38, 0.12);
+    return part(SWAP.warn + SWAP.cross - 0.05, 0.14);
+  }
+
+  /** Arrows on the road that show who goes where. */
+  private drawArrows({ a, b, phase, time }: Swap): void {
+    if (phase !== 'warn') return;
+    const bright = time % 0.5 < 0.33;
+    const slide = Math.floor((time % 0.5) * 12);
+    for (const [lane, way] of [[a, 1], [b, -1]]) {
+      const { left, right } = this.lanes[lane];
+      const middle = Math.round(this.sx((left + right) / 2));
+      // A little apart, so they pass each other.
+      const y = Math.round(this.sy(-3.5)) + way * 3;
+      for (let k = -1; k <= 1; k++) {
+        const x = middle + way * (k * 13 + slide - 3);
+        for (let j = -9; j <= 9; j++) this.box(x - Math.round(Math.abs(j) * 0.7) * way - 4, y + j, 8, 1, INK);
+        for (let j = -7; j <= 7; j++) this.box(x - Math.round(Math.abs(j) * 0.7) * way - 2, y + j, 4, 1, bright ? '#ffe06b' : '#ff8a2a');
+      }
+    }
+  }
+
+  /** The sign with the countdown, between the two lanes. */
+  private drawSwapSign({ a, phase, time }: Swap): void {
+    if (phase !== 'warn') return;
+    const { ctx } = this;
+    const x = Math.round(Math.max(52, Math.min(this.w - 52, this.sx(this.lanes[a].right))));
+    const y = Math.round(this.sy(-0.4));
+    this.box(x - 46, y - 13, 92, 26, INK);
+    this.box(x - 45, y - 12, 90, 24, Math.floor(time * 8) % 2 ? '#ffe06b' : '#ff8a2a');
+    this.box(x - 43, y - 10, 86, 20, INK);
+    write(ctx, 'LANES SWAP', x, y - 7, '#ffe06b');
+    write(ctx, String(Math.ceil(SWAP.warn - time)), x, y + 2, '#ffffff');
   }
 
   /** Little sandbanks, when the screen is wide enough to see the sea. */
@@ -526,7 +644,13 @@ export class PixelView implements View {
     this.order.push({ y, draw });
   }
 
-  private addTank(tank: Tank, front: boolean): void {
+  /** Dust behind a tank that slides to its new lane. */
+  private skid(tank: Tank, way: number): void {
+    const y = this.sy(tank.z);
+    if (y > BAR && Math.random() < 0.6) this.puff(this.sx(tank.x) - way * 24, y, 1, this.look.dust, 2, 26, 3, 0.4);
+  }
+
+  private addTank(tank: Tank, front: boolean, hugged: boolean): void {
     const { ctx, scenery, time } = this;
     const { look, reward } = tank.data;
     const slim = this.narrow;
@@ -550,21 +674,24 @@ export class PixelView implements View {
           sprite(ctx, 'captive', time * 8 + i * 3, cx, y - tall + (look === 'row' ? 2 : 4) - (shown > 3 ? (1 - row) * 9 : 0) - jump);
         }
       } else {
-        const gy = y - tall - 24 + Math.sin(time * 3) * 2;
+        const gy = y - tall - 15 + Math.sin(time * 3) * 2;
         scenery.glow(ctx, x, gy, 24, '#ffd23d', 0.55);
         sprite(ctx, 'gun', time * 9, x, gy + 5);
       }
       scenery.shadow(ctx, x + 3, y, slim ? 24 : 29, 5);
       sprite(ctx, `rack_${look}${slim ? '_3' : ''}`, 0, x, y, hit && Math.floor(time * 30) % 2 === 0);
       const plate = (look === 'rack' ? 14 : 12) - (slim ? 2 : 0);
-      write(ctx, shortNumber(tank.hp), x, y - plate, hit ? '#ffffff' : '#b4ff3a');
-      const label = reward.kind === 'soldiers' ? `+${reward.count}` : 'GUN';
-      const half = label.length * 4 + 3;
-      const ly = y - tall - (look === 'bulk' ? 12 : 9);
-      this.box(x - half, ly - 2, half * 2, 11, INK);
-      this.box(x - half + 1, ly - 1, half * 2 - 2, 9, reward.kind === 'soldiers' ? '#2f6b1a' : '#8a4a12');
-      write(ctx, label, x, ly, reward.kind === 'soldiers' ? '#c8ff5a' : '#ffe06b');
-      if (!front || tank.hp >= tank.data.hp) return;
+      // Huggers sit in front of the plate, so the number moves under them and shows that it is going up.
+      if (!hugged) write(ctx, shortNumber(tank.hp), x, y - plate, hit ? '#ffffff' : '#b4ff3a');
+      if (reward.kind === 'soldiers') {
+        const label = `+${reward.count}`;
+        const half = label.length * 4 + 3;
+        const ly = y - tall - (look === 'bulk' ? 12 : 9);
+        this.box(x - half, ly - 2, half * 2, 11, INK);
+        this.box(x - half + 1, ly - 1, half * 2 - 2, 9, '#2f6b1a');
+        write(ctx, label, x, ly, '#c8ff5a');
+      }
+      if (!front || hugged || tank.hp >= tank.data.hp) return;
       const long = slim ? 35 : 43;
       const left = x - (long >> 1);
       const fill = Math.max(0, Math.round((long * tank.hp) / tank.data.hp));
@@ -645,31 +772,67 @@ export class PixelView implements View {
     const { ctx, scenery, time } = this;
     this.order.length = 0;
     for (const m of sim.over === 'won' ? [] : sim.monsters) {
-      const y = this.sy(m.z);
+      const ground = this.sy(m.z);
       let x = this.sx(m.x);
+      // High enough to clear the tanks coming the other way.
+      const y = ground - (m.hop ? Math.sin(m.hop.done * Math.PI) * (26 + (m.id % 3) * 6) : 0);
       if (m.type === 'toadstool') {
-        scenery.shadow(ctx, x + 3, y, 22, 6);
-        this.add(y, () => {
-          sprite(ctx, 'toad', time * 7 + m.id, x, y, m.flash > 0.03);
+        scenery.shadow(ctx, x + 3, ground, 22, 6);
+        const name = `${m.outfit}:toad`;
+        this.add(ground, () => {
+          sprite(ctx, name, time * 7 + m.id, x, y, m.flash > 0.03);
+          this.drawShield(m, x, y);
           if (m.hp >= m.maxHp) return;
-          this.box(x - 15, y - 66, 31, 5, INK);
-          this.box(x - 14, y - 65, Math.round((29 * m.hp) / m.maxHp), 3, '#ff4a5d');
+          const top = y - spriteSize(name).h - 2;
+          this.box(x - 15, top, 31, 5, INK);
+          this.box(x - 14, top + 1, Math.round((29 * m.hp) / m.maxHp), 3, '#ff4a5d');
         });
+        continue;
+      }
+      if (m.type === 'puffball') {
+        // Gets restless as it comes closer, or once you hit it.
+        const wild = m.z > -14 || m.hp < m.maxHp;
+        scenery.shadow(ctx, x + 2, ground, 12, 4);
+        if (wild) scenery.glow(ctx, x, y - 14, 20, '#ff8a2a', 0.35 + 0.25 * Math.sin(time * 18));
+        this.add(ground, () => sprite(ctx, `${m.outfit}:puffball`, time * (wild ? 17 : 9) + m.id, x, y, m.flash > 0.03 || (wild && Math.floor(time * 9) % 3 === 0)));
+        continue;
+      }
+      if (m.type === 'hugger') {
+        const jump = m.hug?.jump ?? 0;
+        const up = Math.sin(jump * Math.PI) * 26;
+        // On the tank it bounces with every pump.
+        const pump = jump === 1 && m.hug!.pump > 0.38 ? 2 : 0;
+        if (jump < 1) scenery.shadow(ctx, x + 2, ground, up > 12 ? 12 : 17, 4);
+        this.add(ground, () => sprite(ctx, `${m.outfit}:hugger`, time * (jump && jump < 1 ? 20 : 10) + m.id, x, y - up - pump, m.flash > 0.03));
         continue;
       }
       const runner = m.type === 'runner';
       if (runner) {
         // Runners weave, and leave a trail.
         x += Math.sin(time * 6 + m.id) * 2.5;
-        const trail = this.look.runners[m.tint % 3];
+        const trail = LOOKS[m.outfit].runners[m.tint % 3];
         for (let i = 1; i < 4; i++) this.blob(x + Math.sin(time * 6 + m.id - i * 0.7) * 3, y - 12 - i * 6, 2 - i * 0.5, trail);
       }
-      scenery.shadow(ctx, x + 2, y, 8, 3);
+      scenery.shadow(ctx, x + 2, ground, 8, 3);
       const hit = m.flash > 0.03;
       if (m.flash > 0.075) this.sparks(x, y - 12, 2);
-      this.add(y, () => sprite(ctx, `${runner ? 'runner' : 'walker'}${m.tint % 3}`, time * (runner ? 15 : 9) + m.id * 3, x, y, hit));
+      this.add(ground, () => {
+        sprite(ctx, `${m.outfit}:${m.type}${m.tint % 3}`, time * (runner ? 15 : 9) + m.id * 3, x, y, hit);
+        this.drawShield(m, x, y);
+      });
     }
-    for (const queue of sim.queues) queue.forEach((tank, i) => this.sy(tank.z) > -10 && this.addTank(tank, i === 0));
+    const { sliding } = sim.swap ?? {};
+    if (sliding) for (const tank of sliding.queue) this.skid(tank, Math.sign(sliding.to - sliding.from));
+    for (const queue of sim.queues) {
+      queue.forEach((tank, i) => {
+        if (this.sy(tank.z) <= -10) return;
+        const hugged = sim.monsters.some((m) => m.hug?.tank === tank && m.hug.jump === 1);
+        this.addTank(tank, i === 0, hugged);
+        if (!hugged) return;
+        const [x, y] = [this.sx(tank.x), this.sy(tank.z)];
+        this.add(this.h * 2, () => write(ctx, shortNumber(tank.hp), x, y + 9, '#ffe06b', { line: INK }));
+      });
+    }
     this.addBoss(sim);
     for (const s of sim.soldiers) {
       const [x, y] = [this.sx(s.x), this.sy(s.z)];
@@ -681,6 +844,16 @@ export class PixelView implements View {
     }
     this.order.sort((a, b) => a.y - b.y);
     for (const o of this.order) o.draw();
+  }
+
+  /** The shield in front of a zombie, with the hits it has left. */
+  private drawShield(m: Monster, x: number, y: number): void {
+    if (m.shield <= 0) return;
+    const big = m.type === 'toadstool';
+    const hit = m.shieldFlash > 0.03;
+    const bob = Math.round(Math.sin(this.time * 9 + m.id * 3) * 0.7) - (hit ? 1 : 0);
+    sprite(this.ctx, `${this.shieldOf(m.outfit)}:${big ? 'shield_big' : 'shield'}`, 0, x, y + bob, hit);
+    write(this.ctx, shortNumber(m.shield), x, y + bob - (big ? 18 : 11), '#ffffff', { line: INK });
   }
 
   private drawShots(sim: Sim): void {
@@ -705,7 +878,8 @@ export class PixelView implements View {
   }
 
   private drawEffects(): void {
-    const { ctx, time } = this;
+    const { ctx, scenery, time } = this;
+    for (const b of this.blasts) scenery.glow(ctx, b.x, b.y - 8, PUFFBALL.radius * this.wide * 1.25, '#ffb03d', 0.9 * (1 - b.age / 0.28));
     for (const r of this.rings) if (r.age > 0) this.oval(r.x, r.y, 8 + r.age * r.speed, (8 + r.age * r.speed) * 0.5, r.color);
     for (const b of this.bits) {
       if (b.age < 0) continue;
@@ -713,7 +887,11 @@ export class PixelView implements View {
       const y = b.y - b.up;
       if (b.kind === 'coin') sprite(ctx, 'coin', time * 16 + b.vx, b.x, y + 5);
       else if (b.kind === 'tank') sprite(ctx, 'tank', time * 18 + b.vx, b.x, y + 8);
-      else if (b.kind === 'spark') this.box(b.x, y, 1, k < 0.5 ? 2 : 1, b.colors[Math.min(3, Math.floor(k * 4))]);
+      else if (b.kind === 'shard') {
+        // Tumbles, and blinks away at the end.
+        const flat = Math.floor(b.age * 22 + b.size) % 2 === 0;
+        if (k < 0.75 || Math.floor(b.age * 30) % 2) this.box(b.x, y, flat ? b.size + 1 : b.size - 1, flat ? b.size - 1 : b.size + 1, b.colors[0]);
+      } else if (b.kind === 'spark') this.box(b.x, y, 1, k < 0.5 ? 2 : 1, b.colors[Math.min(3, Math.floor(k * 4))]);
       else this.blob(b.x, y, b.size * (1 - k) + 0.3, b.colors[Math.min(b.colors.length - 1, Math.floor(k * b.colors.length))]);
     }
   }
@@ -738,8 +916,10 @@ export class PixelView implements View {
       const far = this.shake * this.shake * 5;
       ctx.translate(Math.round(Math.sin(this.time * 91) * far), Math.round(Math.cos(this.time * 77) * far));
     }
-    this.drawRoad();
+    this.lanes = sim.lanes;
+    this.drawRoad(sim);
     this.drawMarks();
+    if (sim.swap && !sim.over) this.drawArrows(sim.swap);
     this.drawWarning(sim);
     this.drawCrowd(sim, cheering);
     this.drawShots(sim);
@@ -747,6 +927,7 @@ export class PixelView implements View {
     this.drawEffects();
     this.scenery.weather(ctx, this.world, this.w, this.h, this.time);
     this.scenery.spores(ctx, this.w, this.h, this.time, this.look.spores, this.world === 'bridge' ? 34 : 20);
+    if (sim.swap && !sim.over) this.drawSwapSign(sim.swap);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.scenery.fog(ctx, this.look.fog, this.w, BAR - 4, this.time);
     for (const w of this.words) {

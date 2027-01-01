@@ -219,6 +219,56 @@ const RECIPES = {
     { wave: 'noise', type: 'low', from: 1800, to: 120, length: 0.55, volume: 0.9, crunch: 4 },
     { wave: 'sine', from: 140, to: 34, length: 0.5, volume: 0.9 },
   ], 1.6)],
+  puffball: [3, () => render([
+    // A squeak, then a dusty bang.
+    { wave: 'pulse', duty: 0.3, from: 700 * vary(0.08), to: 1500, length: 0.05, volume: 0.22 },
+    { wave: 'noise', type: 'low', from: 3400, to: 200, at: 0.03, length: 0.42, volume: 1, crunch: 3 },
+    { wave: 'sine', from: 230 * vary(0.08), to: 44, at: 0.03, length: 0.36, volume: 1 },
+    { wave: 'noise', type: 'high', from: 4200, at: 0.06, length: 0.4, volume: 0.2, hold: 0.2 },
+  ], 1.6)],
+  hugger: [2, () => render([
+    // Suction cups letting go.
+    { wave: 'sine', from: 380 * vary(0.1), to: 1100, length: 0.05, volume: 0.5 },
+    { wave: 'sine', from: 300, to: 900, at: 0.06, length: 0.05, volume: 0.5 },
+    { wave: 'noise', type: 'low', from: 2200, to: 260, at: 0.1, length: 0.2, volume: 0.7, crunch: 3 },
+    { wave: 'sine', from: 420, to: 90, at: 0.1, length: 0.18, volume: 0.6 },
+  ], 1.3)],
+  shieldHit: [3, () => render([
+    { wave: 'triangle', from: 720 * vary(0.04), to: 640, length: 0.07, volume: 0.5 },
+    { wave: 'noise', type: 'band', from: 2600, length: 0.025, volume: 0.5, focus: 2 },
+  ])],
+  shieldBreak: [3, () => render([
+    { wave: 'noise', type: 'high', from: 3000, length: 0.2, volume: 0.5, crunch: 2 },
+    { wave: 'sine', from: 1900 * vary(0.1), length: 0.16, volume: 0.22, ring: [1.73, 0.5] },
+    { wave: 'sine', from: 2700 * vary(0.1), length: 0.12, volume: 0.16, at: 0.03 },
+    { wave: 'sine', from: 260, to: 90, length: 0.12, volume: 0.6 },
+  ], 1.3)],
+  swapWarning: [1, () => render([
+    // Two notes, like a level crossing.
+    { wave: 'pulse', duty: 0.25, from: 784, length: 0.13, volume: 0.3, hold: 0.6 },
+    { wave: 'pulse', duty: 0.25, from: 587, at: 0.15, length: 0.18, volume: 0.3, hold: 0.5 },
+  ])],
+  swap: [1, () => render([
+    // The wall sinking, then wheels and a rush of air.
+    { wave: 'noise', type: 'low', from: 700, to: 160, length: 0.3, volume: 0.9, crunch: 4 },
+    { wave: 'saw', from: 95, to: 55, length: 0.25, volume: 0.3 },
+    { wave: 'noise', type: 'band', from: 500, to: 2600, at: 0.1, length: 1, volume: 0.6, attack: 0.35, hold: 0.45, focus: 2 },
+    { wave: 'sine', from: 180, to: 520, at: 0.1, length: 0.9, volume: 0.25, attack: 0.2, hold: 0.5 },
+  ], 1.3)],
+  swapDone: [1, () => render([
+    { wave: 'sine', from: 170, to: 62, length: 0.2, volume: 1 },
+    { wave: 'noise', type: 'low', from: 1900, to: 240, length: 0.14, volume: 0.8, crunch: 3 },
+    { wave: 'sine', from: 940, length: 0.12, volume: 0.16, ring: [2.41, 0.5] },
+  ], 1.4)],
+  hug: [1, () => render([
+    { wave: 'noise', type: 'low', from: 900, to: 300, length: 0.1, volume: 0.8 },
+    { wave: 'sine', from: 180, to: 420, length: 0.12, volume: 0.6, wobble: [26, 0.12] },
+    { wave: 'sine', from: 240, to: 560, at: 0.1, length: 0.12, volume: 0.5, wobble: [26, 0.12] },
+  ])],
+  pump: [2, () => render([
+    { wave: 'noise', type: 'band', from: 900, to: 2200, length: 0.16, volume: 0.45, attack: 0.05, hold: 0.4, focus: 2 },
+    { wave: 'sine', from: 240 * vary(0.03), to: 380, length: 0.15, volume: 0.45, hold: 0.4 },
+  ])],
   coin: [1, () => render([
     // Tuned to C. sound.ts shifts it to fit the song.
     { wave: 'pulse', duty: 0.25, from: 1046.5, length: 0.05, volume: 0.24, hold: 0.5 },

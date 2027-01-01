@@ -1,4 +1,4 @@
-import type { MonsterType } from './config.ts';
+import { SHIELDS, type MonsterType } from './config.ts';
 
 export type World = 'bridge' | 'desert' | 'snow' | 'neon';
 
@@ -45,6 +45,12 @@ export const LAYOUTS: Record<LayoutName, Lane[]> = {
   ],
 };
 
+/** The lanes after number a and b trade places. Two-lane roads flip, so the zombies always get the wide side. */
+export function swapLanes(lanes: Lane[], a: number, b: number): Lane[] {
+  if (lanes.length === 2) return LAYOUTS[lanes[0].kind === 'horde' ? 'tanks-horde' : 'horde-tanks'].map((l) => ({ ...l }));
+  return lanes.map((l, i) => (i === a ? { ...l, kind: lanes[b].kind } : i === b ? { ...l, kind: lanes[a].kind } : l));
+}
+
 /** A stream of monsters: `count` of them, spread evenly from `from` to `to` seconds. */
 export interface Wave {
   from: number;
@@ -53,6 +59,8 @@ export interface Wave {
   count: number;
   /** Multiplies the monster's HP, so later waves can be tougher. */
   hp?: number;
+  /** Some of them carry a shield: how many (0 to 1), and how many hits it takes. */
+  shield?: { share: number; hits: number };
 }
 
 export type Reward = { kind: 'soldiers'; count: number } | { kind: 'gun' };
@@ -86,6 +94,8 @@ export interface Level {
   /** Shared out between the tank lanes, in order. */
   barricades: Barricade[];
   bosses: BossSpawn[];
+  /** When the lanes trade places, in seconds. Waits if there is a boss on the road. */
+  swaps: number[];
   /** Multiplies every coin you earn. */
   coinRate: number;
   /** Endless mode asks for one more wave each time the last one runs out. */
@@ -93,6 +103,8 @@ export interface Level {
     wave: (n: number) => { length: number; waves: Wave[]; boss?: BossSpawn };
     /** The nth barricade. There is always another one coming. */
     barricade: (n: number) => Barricade;
+    /** After every boss, the zombies change clothes and the music moves on. */
+    outfits: World[];
   };
 }
 
@@ -146,6 +158,7 @@ const LEVEL_1: Level = {
     { who: 'king', at: 33, hp: 700, scale: 0.72 },
     { who: 'king', at: 72, hp: 3800, scale: 1.2, final: true },
   ],
+  swaps: [],
 };
 
 /** What makes a level different from the others. */
@@ -177,6 +190,9 @@ const PLAN: [LayoutName, Twist][] = [
   ['tanks-horde-tanks', 'bosses'],
 ];
 
+/** The first level each new trick shows up in. */
+export const SPECIALS = { puffballs: 3, huggers: 4, shields: 6 };
+
 export const TUNING = {
   /** How much tougher everything gets with each level. */
   hpGrowth: 1.25,
@@ -199,6 +215,37 @@ function twistWave(w: Wave, twist: Twist): Wave[] {
   return [w];
 }
 
+/** Levels where the lanes swap, and when. The early ones come before the first boss does. */
+const SWAPS: Record<number, number[]> = {
+  7: [20],
+  9: [44],
+  10: [20],
+  12: [44],
+  13: [18, 58],
+  15: [20],
+  16: [18, 46],
+  18: [20, 58],
+  19: [18, 46],
+  20: [20],
+};
+
+/** Level 6 is the first with shields, so there are none on the Big Bridge. They grow over the level, and with each level. */
+function shieldFor(id: number, { type, from }: Wave): Wave['shield'] {
+  if (id < SPECIALS.shields || from < 16) return undefined;
+  const late = Math.min(1, (from - 16) / 40);
+  const share = (0.3 + 0.025 * (id - SPECIALS.shields)) * (0.6 + late * 0.8);
+  const hits = Math.max(2, Math.round((3 + 0.5 * (id - SPECIALS.shields)) * (0.5 + late)));
+  return { share, hits: type === 'toadstool' ? hits * SHIELDS.toadstool : hits };
+}
+
+/** Puffballs and Tank huggers, a few more each time. */
+function specials(id: number): Wave[] {
+  const waves: Wave[] = [];
+  if (id >= SPECIALS.puffballs) waves.push({ from: 21, to: 33, type: 'puffball', count: 2, hp: 1.6 }, { from: 40, to: 65, type: 'puffball', count: 3 + Math.floor(id / 5), hp: 3.2 });
+  if (id >= SPECIALS.huggers) waves.push({ from: 24, to: 60, type: 'hugger', count: 2 + Math.floor(id / 5), hp: 2.4 });
+  return waves;
+}
+
 export function makeLevel(id: number): Level {
   if (id <= 1) return LEVEL_1;
   const [layout, twist] = PLAN[id - 1];
@@ -210,6 +257,8 @@ export function makeLevel(id: number): Level {
     .flatMap((w) => twistWave(w, twist))
     .map((w) => ({ ...w, count: Math.max(1, Math.round(w.count * crowd)), hp: (w.hp ?? 1) * power }));
   if (twist === 'toadstools') waves.push({ from: 25, to: 26, type: 'toadstool', count: 1, hp: 0.7 * power });
+  for (const w of waves) w.shield = shieldFor(id, w);
+  waves.push(...specials(id).map((w) => ({ ...w, hp: (w.hp ?? 1) * power })));
 
   const world = Math.floor((id - 1) / LEVELS_PER_WORLD);
   // The world's second boss takes over as the finale for its last two levels.
@@ -233,6 +282,7 @@ export function makeLevel(id: number): Level {
     waves,
     barricades: LEVEL_1.barricades.map((b) => ({ ...b, hp: Math.round((b.hp * power) / 5) * 5 })),
     bosses,
+    swaps: SWAPS[id] ?? [],
     coinRate: TUNING.coinGrowth ** (id - 1),
   };
 }
@@ -248,13 +298,22 @@ export function makeEndless(): Level {
     waves: [],
     barricades: start,
     bosses: [],
+    swaps: [],
     coinRate: 1,
     endless: {
+      outfits: ['neon', 'desert', 'snow', 'bridge'],
       wave: (n) => {
         const hp = TUNING.endlessGrowth ** (n - 1);
         const waves: Wave[] = [{ from: 0, to: 11, type: 'walker', count: Math.min(46, 6 + n * 5), hp }];
         if (n >= 2) waves.push({ from: 4, to: 11, type: 'runner', count: Math.min(20, n * 2), hp });
         if (n >= 4 && n % 3 === 1) waves.push({ from: 5, to: 9, type: 'toadstool', count: Math.min(4, 1 + Math.floor(n / 7)), hp: hp * 0.8 });
+        // From wave 6 a quarter of them have shields, and by wave 20 everyone does.
+        if (n >= 6) {
+          const hits = 3 + Math.floor((n - 6) / 2);
+          for (const w of waves) w.shield = { share: Math.min(1, 0.25 + ((n - 6) / 14) * 0.75), hits: w.type === 'toadstool' ? hits * SHIELDS.toadstool : hits };
+        }
+        if (n >= 3) waves.push({ from: 2, to: 11, type: 'puffball', count: Math.min(4, 1 + Math.floor(n / 6)), hp });
+        if (n >= 4) waves.push({ from: 3, to: 10, type: 'hugger', count: Math.min(3, 1 + Math.floor(n / 12)), hp });
         const who = BOSS_ORDER[(n / 5 - 1) % BOSS_ORDER.length] ?? 'king';
         const boss = { who, at: 0, hp: 620 * hp, scale: Math.min(1.35, 0.7 + n * 0.04), fury: 1 + Math.min(0.5, n * 0.02) };
         return { length: 12.5, waves, boss: n % 5 === 0 ? boss : undefined };

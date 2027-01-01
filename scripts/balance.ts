@@ -26,6 +26,8 @@ function think(bot: Bot, sim: Sim, random: () => number): number {
   let near = -Infinity;
   let x = lane('horde');
   for (const m of sim.monsters) {
+    // Not a threat. Shooting the tank hits it first.
+    if (m.hug) continue;
     const reach = m.z + (m.type === 'runner' ? 5 : 0);
     if (reach > near) {
       near = reach;

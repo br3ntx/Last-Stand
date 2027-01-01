@@ -48,6 +48,7 @@ If PowerShell says running scripts is disabled, use `npm.cmd` in place of `npm`,
 | `art/` | Makes the pixel sprites from the 3D models |
 | `src/models.ts` | The characters and tanks, built from simple shapes |
 | `src/bosses.ts` | The eight bosses |
+| `src/mobs.ts` | What the zombies wear in each world, the Puffball, the Tank hugger and the shields |
 | `src/surface.ts` | What things are made of: fabric, metal, fur, ice and so on |
 | `src/worlds.ts` | Colors, light and scenery of the four worlds |
 | `src/songs.ts` | The music, written as notes you can edit |

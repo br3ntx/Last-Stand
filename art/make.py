@@ -32,6 +32,10 @@ JOBS={
 }
 for i,c in enumerate(WALK): JOBS[f'walker{i}']=('walker',dict(w=32,h=42,s=12,base=7,el=6,pitch=-.12,tint=c,n=8,swing=.9,sway=.13,squash=.04))
 for i,c in enumerate(RUN): JOBS[f'runner{i}']=('runner',dict(w=30,h=44,s=11.5,base=8,el=4,pitch=-.2,tint=c,n=8,swing=.9,sway=.08,squash=.04))
+# The Puffball and the Tank hugger wear something from the world they are in.
+def extras(world,to):
+    to['puffball']=('mob',dict(w=46,h=58,s=12.5,base=7,el=8,of='puffball',world=world,n=8,swing=.9,sway=.1,squash=.07)); to['hugger']=('mob',dict(w=64,h=50,s=12.5,base=6,el=8,of='hugger',world=world,n=8,sway=.06,squash=.05))
+extras('bridge',JOBS)
 for l in ('row','rack','bulk'): JOBS['rack_'+l]=('rack',dict(w=64,h=64,s=14,base=18,look=l))
 for k,c,t in (('a','dome','#e0225f'),('b','dome','#7a3fe0'),('c','spike','#12b8b0'),('d','dome','#ff9a2e')):
   JOBS['shroom_'+k]=('shroom',dict(w=44,h=46,s=10.5,base=8,el=20,cap=c,tint=t,n=8)); JOBS['sprout_'+k]=('shroom',dict(w=28,h=30,s=6.2,base=5,el=18,cap=c,tint=t,n=8))
@@ -52,8 +56,10 @@ WORLDS={
 SHEETS={}
 for world,o in WORLDS.items():
     to=SHEETS[world]={}
-    for i,c in enumerate(o['walk']): to[f'walker{i}']=('walker',dict(JOBS['walker0'][1],tint=c))
-    for i,c in enumerate(o['run']): to[f'runner{i}']=('runner',dict(JOBS['runner0'][1],tint=c))
+    for i,c in enumerate(o['walk']): to[f'walker{i}']=('mob',dict(JOBS['walker0'][1],w=40,h=52,of='walkerIn',world=world,tint=c))
+    for i,c in enumerate(o['run']): to[f'runner{i}']=('mob',dict(JOBS['runner0'][1],w=40,h=50,base=9,of='runnerIn',world=world,tint=c))
+    to['toad']=('mob',dict(JOBS['toad'][1],w=76,h=84,of='toadstoolIn',world=world)); extras(world,to)
+    for name,size,up in (('shield',.88,.72),('shield_big',1.4,1.05)): to[name]=('shield',dict(w=64,h=70,s=12.5,base=14,el=6,world=world,size=size,up=up))
     for who,*sizes in o['bosses']:
         for size,s in zip('sml',sizes):
             if s: boss(f'{who}_{size}',who,s,to)

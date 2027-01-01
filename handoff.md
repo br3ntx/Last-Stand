@@ -14,6 +14,12 @@ A browser game like the fake mobile ads: one lane has zombies and bosses, the ot
 - Losing your last soldier ends the run. Coins are kept when you lose.
 - Lane sides swap between levels, and some levels have 3 lanes (from level 6).
 - Level 1 felt balanced and the boss felt fair in the first playtest, so its numbers should stay as they are. Upgrades are what get you past a boss you keep losing to.
+- **Shields:** the number is how many bullets it takes, whatever the damage. A bursting tank or a Puffball takes off 5, or half if that is more. None on the Big Bridge, so levels start at 6. In endless they start at wave 6 and everyone has one by wave 20. Puffballs and Tank huggers never carry one.
+- **Puffball** (from level 3, endless wave 3): blows up when it dies and hurts everyone close by. If it reaches the squad it takes 2 soldiers.
+- **Tank hugger** (from level 4, endless wave 4): jumps onto the tank and adds HP until you shoot it off, up to 1.5 times what the tank started with.
+- **Lane swaps** from level 7, once or twice in levels 7, 9, 10, 12, 13, 15, 16, 18, 19 and 20, and about every 3 waves in endless. Arrows and a countdown for 3 seconds, the wall drops, then tanks and zombies cross. Never while a boss is on the road or about to come. Tanks keep their damage. On 3-lane roads the middle trades with one side.
+- Tanks with a gun show only the gun, without a GUN label (Heu asked for this).
+- Every world dresses its own zombies. In endless mode they change clothes after every boss, together with the music: neon, desert, snow, bridge. The road stays neon.
 - A "starting soldiers" upgrade is on hold, because it might make the game too easy.
 - **The game is pixel art now** (Heu picked it over 3D from mockups on Jan 1, 2027). Seen straight from above like Galaga, with the same characters, rules and numbers. Everything is redrawn. The 3D version is still here until Heu says to remove it.
 - Tech: TypeScript and Vite, with a plain 2D canvas for the pixel version and Three.js for the 3D one. No server. Progress saves in the browser.
@@ -33,6 +39,27 @@ A browser game like the fake mobile ads: one lane has zombies and bosses, the ot
 - [x] Eight bosses, two per world, each with his own weapon and swing
 - [x] Pixel version: all 20 levels, 4 worlds with their own weather and title screen, 8 bosses, endless mode and menus
 - [x] Textures, crease shading and reflections on everything, plus more detail on soldiers and zombies
+
+- [x] Shields, the Puffball, the Tank hugger and outfits for every world (step 1 of the big update, Jan 2, 2027)
+
+## The big update
+
+Heu approved this plan and the mockups. One step at a time, and he plays each one before the next.
+
+1. [x] Shields, Puffball, Tank hugger, outfits
+2. [x] Lanes that swap (Jan 2, 2027)
+3. [ ] New fights for the eight bosses. "Almost no damage" means about 10%
+   - King Cap: mushrooms heal him until you break them. Almost no damage while they stand
+   - Captain Jelly: bubbles trap soldiers, pop them to get the soldiers back. Almost no damage while they float
+   - Prickles: shoots about 3 spikes, with warning lines, that take up to 2 soldiers each. Every third attack is a smack
+   - Sand Maw: normal attacks, but digs in from time to time and heals, a little less each time
+   - Big Frost: slams, plus an earthquake on all lanes that you cannot dodge (about 10% of the squad, 5 at most, never the last soldier)
+   - Frost Queen: ice circles her and works as shields with numbers
+   - DJ Spore: speakers speed up the zombies and call runners. Almost no damage while they play
+   - Mecha Cap: batteries make him attack faster, and each broken one slows him down. Almost no damage until they are gone
+4. [ ] Mosskeep, a medieval world for levels 21 to 25 (working name). Shields there have a mushroom on them
+   - Sir Truffle, a mushroom knight who calls shielded knights in front of him
+   - Porta and Bella, twin towers overgrown with mushrooms, on the left and right with the tanks in the middle. They take turns, and when one falls the other speeds up. Finale of levels 24 and 25 only. `boss` in `src/sim.ts` is a single boss today, so this needs room for two
 
 ## Next
 
@@ -58,9 +85,12 @@ A browser game like the fake mobile ads: one lane has zombies and bosses, the ot
 - The gear icon (`icon-gear.png`) was drawn by hand, `make.py` does not make it. The 3D version has the new sounds and mute, but no settings screen.
 - `art/make.py` cannot be saved to the folder by Claude, because the computer protects that file. Send it in the chat instead.
 - Levels 2 to 20 are twists on level 1. `PLAN` in `src/levels.ts` picks each one's lanes and twist. `TUNING` sets how fast things get harder.
-- After changing numbers, run `npm run balance`, and `npm run balance campaign` for the whole game. Right now a casual bot needs 1 or 2 tries for most early levels, 2 to 5 later on, and more for level 20.
+- After changing numbers, run `npm run balance`, and `npm run balance campaign` for the whole game. Right now a casual bot needs 1 or 2 tries for most early levels, 2 to 5 later on, and 6 or 7 for the last two. That is about 55 runs for the whole game, and it was 59 before shields.
 - Each character type is one merged mesh drawn many times. New characters should go through `bake()` in `src/models.ts`, which also adds the surfaces and crease shading.
 - Surfaces (cloth, metal, fur, ice and so on) are a list in `src/surface.ts`. A color gets its usual surface by itself, and `of('metal', part)` picks another one.
+- The outfits are in `src/mobs.ts`. Mosskeep's are in there already, but that world is not in the game. The bridge wears the plain ones from `models.ts`.
+- Lane swaps: timing is `SWAP` in `src/config.ts`, which levels and when is `SWAPS` in `src/levels.ts`, and `moveLanes()` in `src/sim.ts` does it. `sim.lanes` changes during a run, so always read it fresh.
+- Numbers for the new zombies are `SHIELDS`, `PUFFBALL` and `HUGGER` in `src/config.ts`. How many show up, and from which level, is `SPECIALS`, `specials()` and `shieldFor()` in `src/levels.ts`.
 - Bosses are in `src/bosses.ts`. The part inside `weaponArm()` is what swings. Who appears in which level is decided in `makeLevel()` in `src/levels.ts`.
 - The five soldiers on the title screen are more detailed than the ones in the game. If a device is slow, `watchSpeed()` in `src/render.ts` lowers the sharpness, then turns the fine patterns off.
 - `play-pixel.html` and `play.html` are built copies. After changing code, run `npm run standalone` (pixel) or `npm run standalone:3d`, and copy the new file from `standalone` over the old one.

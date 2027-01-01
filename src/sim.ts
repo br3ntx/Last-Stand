@@ -1,6 +1,6 @@
 // The rules of the game. Nothing in here draws anything, so bots can play it without a screen.
-import { BOSS, GUN, MONSTERS, ROAD, SQUAD, TANKS, type MonsterType } from './config.ts';
-import { LAYOUTS, type Barricade, type BossSpawn, type Lane, type Level, type Reward, type Wave } from './levels.ts';
+import { BOSS, GUN, HUGGER, MONSTERS, PUFFBALL, ROAD, SHIELDS, SQUAD, SWAP, TANKS, type MonsterType } from './config.ts';
+import { LAYOUTS, swapLanes, type Barricade, type BossSpawn, type Lane, type Level, type Reward, type Wave, type World } from './levels.ts';
 import { STARTING_GEAR, valueAt, type Gear } from './upgrades.ts';
 
 export interface Soldier {
@@ -28,6 +28,29 @@ export interface Monster {
   flash: number;
   tint: number;
   lane: Lane;
+  /** How many times its HP was multiplied. */
+  power: number;
+  /** Whose clothes it wears. Only differs from the level in endless mode. */
+  outfit: World;
+  /** Bullets left before the shield breaks. 0 means it has none. */
+  shield: number;
+  /** Counts down after the shield gets hit. */
+  shieldFlash: number;
+  /** In the air, on the way to its new lane. */
+  hop?: { wait: number; done: number; from: number; to: number };
+  /** A Tank hugger on a tank, or in the air on its way there. */
+  hug?: Hug;
+}
+
+interface Hug {
+  tank: Tank;
+  /** 0 to 1 while it flies over. */
+  jump: number;
+  from: { x: number; z: number };
+  /** Where on the tank it sits. */
+  side: number;
+  /** Seconds until the next pump. */
+  pump: number;
 }
 
 export interface Bullet {
@@ -60,6 +83,16 @@ export interface Boss {
   flash: number;
 }
 
+export interface Swap {
+  time: number;
+  phase: 'warn' | 'cross' | 'rise';
+  /** The lanes that trade places, counted from the left. */
+  a: number;
+  b: number;
+  /** The tanks on their way over, and where they came from. */
+  sliding: { queue: Tank[]; from: number; to: number } | null;
+}
+
 interface Stream {
   wave: Wave;
   start: number;
@@ -68,7 +101,13 @@ interface Stream {
 
 export type GameEvent =
   | { kind: 'shot'; x: number; z: number }
-  | { kind: 'kill'; type: MonsterType; x: number; z: number; coins: number; tint: number }
+  | { kind: 'kill'; type: MonsterType; x: number; z: number; coins: number; tint: number; outfit: World }
+  /** hits: how many came off at once. left: what the number says now. */
+  | { kind: 'shieldHit'; x: number; z: number; hits: number; left: number; big: boolean }
+  | { kind: 'shieldBreak'; x: number; z: number; outfit: World; big: boolean }
+  | { kind: 'puffballBlast'; x: number; z: number }
+  | { kind: 'hug'; x: number; z: number }
+  | { kind: 'pump'; x: number; z: number; hp: number }
   | { kind: 'lost'; x: number; z: number }
   /** left: how much of the tank's HP is still there, 0 to 1. */
   | { kind: 'tankHit'; x: number; left: number }
@@ -76,6 +115,10 @@ export type GameEvent =
   | { kind: 'bossArrives'; final: boolean }
   | { kind: 'windUp' }
   | { kind: 'wave'; wave: number }
+  /** left: seconds until the lanes swap. */
+  | { kind: 'swapWarning'; left: number }
+  | { kind: 'swap' }
+  | { kind: 'swapDone' }
   | { kind: 'bossHit'; x: number; z: number; lost: number }
   | { kind: 'break'; x: number; z: number; reward: Reward; look: Barricade['look'] }
   | { kind: 'bossDown'; x: number; z: number; final: boolean }
@@ -118,7 +161,9 @@ const formations = Array.from({ length: SQUAD.maxSoldiers + 1 }, (_, n) => (n ? 
 
 export class Sim {
   readonly level: Level;
-  readonly lanes: Lane[];
+  lanes: Lane[];
+  /** Set while the lanes trade places, from the first arrow until the wall is back. */
+  swap: Swap | null = null;
   /** Half the width of this level's road. */
   readonly halfWidth: number;
   /** Which wave endless mode is on. */
@@ -128,6 +173,8 @@ export class Sim {
   kills = 0;
   gunLevel = 0;
   over: null | 'won' | 'lost' = null;
+  /** What new zombies wear. Endless mode changes it after every boss, along with the music. */
+  outfit: World;
 
   /** Middle of the squad, and where the player wants it to be. */
   squadX = 0;
@@ -151,11 +198,15 @@ export class Sim {
   private baseDamage: number;
   private fireRate: number;
   private tanksAdded = 0;
+  private bossesBeaten = 0;
+  private swaps: number[];
 
   constructor(level: Level, seed = 1, gear: Gear = STARTING_GEAR) {
     this.level = level;
+    this.outfit = level.world;
     this.lanes = LAYOUTS[level.layout];
     this.halfWidth = this.lanes[this.lanes.length - 1].right;
+    this.swaps = level.endless ? [SWAP.endlessFirst] : [...level.swaps];
     this.hordeLanes = this.lanes.filter((l) => l.kind === 'horde');
     this.tankLanes = this.lanes.filter((l) => l.kind === 'tanks');
     this.baseDamage = valueAt('damage', gear.damage);
@@ -191,6 +242,7 @@ export class Sim {
     if (this.over) return;
     this.time += dt;
     this.spawn();
+    this.moveLanes(dt);
     this.moveSquad(dt);
     this.shoot(dt);
     this.moveBullets(dt);
@@ -226,7 +278,7 @@ export class Sim {
     return [lane.left + wall(lane.left), lane.right - wall(lane.right)];
   }
 
-  private addMonster(type: MonsterType, hpScale: number, z = ROAD.spawnZ): void {
+  private addMonster(type: MonsterType, hpScale: number, z = ROAD.spawnZ, shield?: Wave['shield']): void {
     const base = MONSTERS[type];
     const lane = this.hordeLanes[Math.floor(this.random() * this.hordeLanes.length)];
     const [left, right] = this.laneLimits(lane, base.radius);
@@ -243,6 +295,10 @@ export class Sim {
       flash: 0,
       tint: Math.floor(this.random() * 3),
       lane,
+      power: hpScale,
+      outfit: this.outfit,
+      shield: shield && this.random() < shield.share ? shield.hits : 0,
+      shieldFlash: 0,
     });
   }
 
@@ -258,9 +314,9 @@ export class Sim {
       this.events.push({ kind: 'wave', wave: this.wave });
     }
     for (const s of this.streams) {
-      const { from, to, count, type, hp } = s.wave;
+      const { from, to, count, type, hp, shield } = s.wave;
       const part = Math.min(1, Math.max(0, (this.time - s.start - from) / (to - from)));
-      for (const due = Math.floor(part * count); s.sent < due; s.sent++) this.addMonster(type, hp ?? 1);
+      for (const due = Math.floor(part * count); s.sent < due; s.sent++) this.addMonster(type, hp ?? 1, ROAD.spawnZ, shield);
     }
     if (endless) this.streams = this.streams.filter((s) => s.sent < s.wave.count);
 
@@ -281,6 +337,79 @@ export class Sim {
       };
       this.events.push({ kind: 'bossArrives', final: !!next.final });
     }
+  }
+
+  /** Whether a boss is here or about to be. */
+  private bossNear(): boolean {
+    if (this.boss) return true;
+    const soon = this.time + SWAP.bossGap;
+    const { endless } = this.level;
+    if (endless) return soon > this.nextWaveAt && !!endless.wave(this.wave + 1).boss;
+    return this.bosses.some((b) => b.at < soon);
+  }
+
+  private moveLanes(dt: number): void {
+    const { swap } = this;
+    if (!swap) {
+      if (!this.swaps.length || this.time < this.swaps[0] || this.bossNear()) return;
+      this.swaps.shift();
+      if (this.level.endless) this.swaps.push(this.time + SWAP.endlessEvery);
+      // With three lanes, the middle one trades with a side that has the other kind.
+      const middle = this.lanes.length > 2 ? 1 : 0;
+      const others = this.lanes.flatMap((l, i) => (l.kind !== this.lanes[middle].kind ? [i] : []));
+      const other = others[Math.floor(this.random() * others.length)];
+      this.swap = { time: 0, phase: 'warn', a: Math.min(middle, other), b: Math.max(middle, other), sliding: null };
+      this.events.push({ kind: 'swapWarning', left: SWAP.warn });
+      return;
+    }
+    const before = swap.time;
+    swap.time += dt;
+    if (swap.phase === 'warn') {
+      const left = SWAP.warn - Math.floor(swap.time);
+      if (left > 0 && Math.floor(before) !== Math.floor(swap.time)) this.events.push({ kind: 'swapWarning', left });
+      if (swap.time >= SWAP.warn) this.startCrossing(swap);
+      return;
+    }
+    const { sliding } = swap;
+    if (sliding) {
+      const k = Math.min(1, (swap.time - SWAP.warn) / SWAP.cross);
+      for (const t of sliding.queue) t.x = sliding.from + (sliding.to - sliding.from) * k * k * (3 - 2 * k);
+    }
+    if (swap.phase === 'cross' && swap.time >= SWAP.warn + SWAP.cross) {
+      swap.phase = 'rise';
+      swap.sliding = null;
+      this.events.push({ kind: 'swapDone' });
+    }
+    if (swap.time >= SWAP.warn + SWAP.cross + SWAP.rise) this.swap = null;
+  }
+
+  /** The wall is down: every lane, tank and zombie gets its new place. */
+  private startCrossing(swap: Swap): void {
+    const old = this.lanes;
+    const next = swapLanes(old, swap.a, swap.b);
+    const moved = new Map([[old[swap.a], next[swap.b]], [old[swap.b], next[swap.a]]]);
+    this.lanes = next;
+    this.hordeLanes = next.filter((l) => l.kind === 'horde');
+    this.tankLanes = this.tankLanes.map((lane, i) => {
+      const to = moved.get(lane);
+      if (!to) return lane;
+      swap.sliding = { queue: this.queues[i], from: (lane.left + lane.right) / 2, to: (to.left + to.right) / 2 };
+      return to;
+    });
+    for (const m of this.monsters) {
+      const to = moved.get(m.lane);
+      if (!to) continue;
+      const radius = MONSTERS[m.type].radius;
+      const [left, right] = this.laneLimits(m.lane, radius);
+      const [toLeft, toRight] = this.laneLimits(to, radius);
+      m.lane = to;
+      // Those already past the wall are busy with the squad.
+      if (m.hug || m.z > ROAD.dividerStartZ) continue;
+      const spot = Math.min(1, Math.max(0, (m.x - left) / (right - left)));
+      m.hop = { wait: (m.id % 5) * 0.25 * (SWAP.cross - SWAP.hop), done: 0, from: m.x, to: toLeft + spot * (toRight - toLeft) };
+    }
+    swap.phase = 'cross';
+    this.events.push({ kind: 'swap' });
   }
 
   private moveSquad(dt: number): void {
@@ -366,13 +495,14 @@ export class Sim {
         }
       }
       if (hit) {
-        this.hurtMonster(hit, this.damage);
+        if (hit.shield > 0) this.hurtShield(hit, 1);
+        else this.hurtMonster(hit, this.damage);
         return false;
       }
       for (const t of fronts) {
         if (Math.abs(b.x - t.x) < RACK_HALF && b.z < t.z + 0.6 && fromZ > t.z - 1) {
           t.hp -= this.damage;
-          this.events.push({ kind: 'tankHit', x: t.x, left: Math.max(0, t.hp / t.data.hp) });
+          this.events.push({ kind: 'tankHit', x: t.x, left: Math.min(1, Math.max(0, t.hp / t.data.hp)) });
           return false;
         }
       }
@@ -396,7 +526,33 @@ export class Sim {
     }
     const coins = this.pay(MONSTERS[m.type].coins);
     this.kills++;
-    this.events.push({ kind: 'kill', type: m.type, x: m.x, z: m.z, coins, tint: m.tint });
+    this.events.push({ kind: 'kill', type: m.type, x: m.x, z: m.z, coins, tint: m.tint, outfit: m.outfit });
+    if (m.type === 'puffball') this.blowUp(m);
+  }
+
+  private hurtShield(m: Monster, hits: number): void {
+    const before = m.shield;
+    m.shield = Math.max(0, m.shield - hits);
+    m.shieldFlash = 0.09;
+    const big = m.type === 'toadstool';
+    this.events.push({ kind: 'shieldHit', x: m.x, z: m.z, hits: before - m.shield, left: m.shield, big });
+    if (m.shield === 0) this.events.push({ kind: 'shieldBreak', x: m.x, z: m.z, outfit: m.outfit, big });
+  }
+
+  /** A blast hits the shield if there is one, and the zombie if not. */
+  private blast(m: Monster, damage: number): void {
+    if (m.hp <= 0) return;
+    if (m.shield > 0) this.hurtShield(m, Math.max(SHIELDS.blast, Math.ceil(m.shield * SHIELDS.blastShare)));
+    else this.hurtMonster(m, damage);
+  }
+
+  /** A Puffball takes everyone around it along, and can set off the next one. */
+  private blowUp(puff: Monster): void {
+    this.events.push({ kind: 'puffballBlast', x: puff.x, z: puff.z });
+    for (const m of this.monsters) {
+      if (m === puff || Math.hypot(m.x - puff.x, m.z - puff.z) > PUFFBALL.radius + MONSTERS[m.type].radius * 0.5) continue;
+      this.blast(m, PUFFBALL.damage * puff.power);
+    }
   }
 
   private hurtBoss(damage: number): void {
@@ -410,6 +566,9 @@ export class Sim {
     this.kills++;
     this.events.push({ kind: 'bossDown', x: boss.x, z: boss.z, final });
     this.boss = null;
+    this.bossesBeaten++;
+    const outfits = this.level.endless?.outfits;
+    if (outfits) this.outfit = outfits[this.bossesBeaten % outfits.length];
     if (final) this.end(true);
   }
 
@@ -437,13 +596,52 @@ export class Sim {
         this.addSoldier(t.x + ((i % 3) - 1) * 1.15, t.z - 1.6 - Math.floor(i / 3) * 1.1, true);
       }
     }
+    for (const m of this.monsters) if (m.hug?.tank === t) this.hurtMonster(m, Infinity);
     const { enabled, radius, push, damage } = TANKS.burst;
     if (!enabled) return;
     for (const m of this.monsters) {
-      if (Math.abs(m.z - t.z) > radius || m.type === 'toadstool') continue;
+      if (Math.abs(m.z - t.z) > radius || m.hug) continue;
+      if (m.type === 'toadstool') {
+        // Too heavy to push, but his shield still feels it.
+        if (m.shield > 0) this.blast(m, 0);
+        continue;
+      }
       m.z = Math.max(ROAD.spawnZ, m.z - push);
-      this.hurtMonster(m, damage);
+      this.blast(m, damage);
     }
+  }
+
+  /** Sends a Tank hugger to the closest tank that still has room. */
+  private findTank(m: Monster): void {
+    let best: Tank | null = null;
+    let riders: number[] = [];
+    for (const [front] of this.queues) {
+      if (!front || front.hp <= 0) continue;
+      const taken = this.monsters.filter((o) => o.hug?.tank === front).map((o) => o.hug!.side);
+      if (taken.length >= HUGGER.room || (best && Math.abs(best.x - m.x) <= Math.abs(front.x - m.x))) continue;
+      best = front;
+      riders = taken;
+    }
+    if (!best) return;
+    const side = [0, -1.15, 1.15].find((s) => !riders.includes(s)) ?? 0;
+    m.hug = { tank: best, jump: 0, from: { x: m.x, z: m.z }, side, pump: HUGGER.pumpEvery };
+  }
+
+  private ride(m: Monster, hug: Hug, dt: number): void {
+    const { tank, from } = hug;
+    const landed = hug.jump >= 1;
+    hug.jump = Math.min(1, hug.jump + dt / HUGGER.jumpTime);
+    m.x = from.x + (tank.x + hug.side - from.x) * hug.jump;
+    m.z = from.z + (tank.z + 0.8 - from.z) * hug.jump;
+    if (hug.jump < 1) return;
+    if (!landed) this.events.push({ kind: 'hug', x: m.x, z: m.z });
+    hug.pump -= dt;
+    if (hug.pump > 0) return;
+    hug.pump += HUGGER.pumpEvery;
+    const hp = Math.min(tank.data.hp * HUGGER.pump, tank.data.hp * HUGGER.most - tank.hp);
+    if (hp <= 0) return;
+    tank.hp += hp;
+    this.events.push({ kind: 'pump', x: m.x, z: m.z, hp });
   }
 
   private moveMonsters(dt: number): void {
@@ -452,6 +650,22 @@ export class Sim {
       const base = MONSTERS[m.type];
       m.flash = Math.max(0, m.flash - dt);
       m.biteWait = Math.max(0, m.biteWait - dt);
+      m.shieldFlash = Math.max(0, m.shieldFlash - dt);
+      if (m.hop) {
+        // Jumps sideways without slowing down.
+        m.z += base.speed * dt;
+        m.hop.wait -= dt;
+        if (m.hop.wait > 0) continue;
+        m.hop.done = Math.min(1, m.hop.done + dt / SWAP.hop);
+        m.x = m.hop.from + (m.hop.to - m.hop.from) * m.hop.done;
+        if (m.hop.done === 1) m.hop = undefined;
+        continue;
+      }
+      if (m.type === 'hugger' && !m.hug && m.z > HUGGER.jumpZ) this.findTank(m);
+      if (m.hug) {
+        this.ride(m, m.hug, dt);
+        continue;
+      }
 
       let goalX = m.x;
       let goalZ = m.z + 10;
@@ -483,7 +697,7 @@ export class Sim {
       }
     }
     // Keep them from standing inside each other.
-    const list = this.monsters;
+    const list = this.monsters.filter((m) => !m.hug && !m.hop);
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
         const a = list[i];
@@ -502,10 +716,25 @@ export class Sim {
         b.z -= dz * push * 0.5;
       }
     }
-    this.monsters = list.filter((m) => m.hp > 0 && m.z < 16);
+    this.monsters = this.monsters.filter((m) => m.hp > 0 && m.z < 16);
   }
 
   private bite(m: Monster): void {
+    if (m.type === 'puffball') {
+      for (let i = 0; i < m.bite; i++) this.takeClosest(m);
+      m.hp = 0;
+      this.blowUp(m);
+      return;
+    }
+    if (!this.takeClosest(m)) return;
+    m.biteWait = 0.45;
+    if (--m.bite <= 0) {
+      m.hp = 0;
+      this.events.push({ kind: 'kill', type: m.type, x: m.x, z: m.z, coins: 0, tint: m.tint, outfit: m.outfit });
+    }
+  }
+
+  private takeClosest(m: Monster): boolean {
     let best = -1;
     let bestD = Infinity;
     this.soldiers.forEach((s, i) => {
@@ -515,13 +744,9 @@ export class Sim {
         best = i;
       }
     });
-    if (best < 0) return;
+    if (best < 0) return false;
     this.removeSoldier(best);
-    m.biteWait = 0.45;
-    if (--m.bite <= 0) {
-      m.hp = 0;
-      this.events.push({ kind: 'kill', type: m.type, x: m.x, z: m.z, coins: 0, tint: m.tint });
-    }
+    return true;
   }
 
   private removeSoldier(index: number): void {

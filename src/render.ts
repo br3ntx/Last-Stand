@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { BOSS, GUN, SQUAD, type MonsterType } from './config.ts';
 import { shortNumber, type FloatStyle } from './format.ts';
 import { bossModel, type BossModel } from './bosses.ts';
-import { BOSS_NAMES, LAYOUTS, type BossId, type Level, type World } from './levels.ts';
+import { BOSS_NAMES, LAYOUTS, type BossId, type Lane, type Level, type World } from './levels.ts';
 import * as models from './models.ts';
+import * as mobs from './mobs.ts';
 import type { GameEvent, Sim, Tank } from './sim.ts';
 import { isSimple, reflections, setSky, simplify, surfaceMaterial } from './surface.ts';
 import { THEMES, worldModel } from './worlds.ts';
@@ -186,6 +187,7 @@ class RackView {
     if (tank.hp < this.lastHp) this.jolt = 1;
     this.lastHp = tank.hp;
     this.jolt = Math.max(0, this.jolt - dt * 9);
+    this.group.position.x = tank.x;
     this.group.position.z = tank.z - this.jolt * 0.12;
     this.group.scale.setScalar(1 + this.jolt * 0.025);
     this.hpSign.write(shortNumber(tank.hp));
@@ -313,6 +315,10 @@ export class Renderer {
   private walkers: Crowd;
   private runners: Crowd;
   private toadstools: Crowd;
+  private puffballs: Crowd;
+  private huggers: Crowd;
+  /** Plain ice here, and without the number. Only the pixel version has one for each world. */
+  private shields: Crowd;
   private bullets: Bits;
   private puffs: Bits;
   private glows: Bits;
@@ -322,8 +328,9 @@ export class Renderer {
   private racks = new Map<number, RackView>();
   private skies = new Map<World, THREE.Texture>();
   private homeBoss: BossId = 'king';
-  private caps: Record<MonsterType, THREE.Color[]> = { walker: [], runner: [], toadstool: [new THREE.Color('#e0225f')] };
+  private caps: Record<MonsterType, THREE.Color[]> = { walker: [], runner: [], toadstool: [new THREE.Color('#e0225f')], puffball: [new THREE.Color('#ffb52e')], hugger: [new THREE.Color('#4fd08a')] };
   private stage = '';
+  private world: World = 'bridge';
   private halfWidth = 5.2;
   private scenery: THREE.Mesh;
   private lights: THREE.Mesh;
@@ -381,6 +388,9 @@ export class Renderer {
     this.walkers = new Crowd(scene, models.crowdWalkerModel(), 260);
     this.runners = new Crowd(scene, models.runnerModel(), 120);
     this.toadstools = new Crowd(scene, models.toadstoolModel(), 14);
+    this.puffballs = new Crowd(scene, mobs.puffball('bridge'), 30);
+    this.huggers = new Crowd(scene, mobs.hugger('bridge'), 20);
+    this.shields = new Crowd(scene, mobs.shield('snow'), 260);
 
     const drop = new THREE.SphereGeometry(1, 8, 6);
     const bright = new THREE.MeshBasicMaterial({ toneMapped: false });
@@ -416,15 +426,11 @@ export class Renderer {
   private setStage(world: World, layout: Level['layout']): void {
     if (this.stage === `${world} ${layout}`) return;
     this.stage = `${world} ${layout}`;
+    this.world = world;
     const theme = THEMES[world];
     const lanes = LAYOUTS[layout];
     this.halfWidth = lanes[lanes.length - 1].right;
-    const { solid, glow } = worldModel(world, lanes);
-    this.scenery.geometry.dispose();
-    this.scenery.geometry = solid;
-    this.lights.geometry.dispose();
-    this.lights.geometry = glow ?? new THREE.BufferGeometry();
-    this.lights.visible = !!glow;
+    this.moveWalls(lanes);
     (this.scene.background as THREE.Color).set(theme.sky);
     this.fog.color.set(theme.fog);
     setSky(theme.rim, theme.ground, 0.32);
@@ -442,6 +448,16 @@ export class Renderer {
     this.atHome = false;
     this.reset();
     this.resize();
+  }
+
+  /** The road with everything beside it, and walls between these lanes. */
+  private moveWalls(lanes: Lane[]): void {
+    const { solid, glow } = worldModel(this.world, lanes);
+    this.scenery.geometry.dispose();
+    this.scenery.geometry = solid;
+    this.lights.geometry.dispose();
+    this.lights.geometry = glow ?? new THREE.BufferGeometry();
+    this.lights.visible = !!glow;
   }
 
   /** Gets everything for a level ready, so nothing has to be built while you play. */
@@ -547,6 +563,26 @@ export class Renderer {
         }
         break;
       }
+      case 'swapWarning':
+        this.float(`Lanes swap ${event.left}`, 'gun', 0, 2, 0);
+        break;
+      case 'swap':
+        // The walls only move on a road with two lanes.
+        if (sim.lanes.length === 2) {
+          this.moveWalls(sim.lanes);
+          this.stage = 'swapped';
+        }
+        break;
+      case 'puffballBlast':
+        this.shake = Math.max(this.shake, 0.5);
+        for (let i = 0; i < 26; i++) this.emit('puff', event.x, 1.2, event.z, 0.6, 0.5, color.set(i % 2 ? '#ffb52e' : '#fff6a8').clone(), 9, 4, -6);
+        break;
+      case 'shieldBreak':
+        for (let i = 0; i < 8; i++) this.emit('puff', event.x, 1, event.z + 0.6, 0.22, 0.45, color.set('#8fe0ff').clone(), 4, 4, -12);
+        break;
+      case 'pump':
+        this.float(`+${shortNumber(event.hp)}`, 'gain', event.x, 2.6, event.z);
+        break;
       case 'lost':
         for (let i = 0; i < 6; i++) this.emit('puff', event.x, 1.2, event.z, 0.3, 0.5, color.set('#ff7a1c').clone(), 3.6, 4, -10);
         this.float('-1', 'loss', event.x, 2.4, event.z);
@@ -606,7 +642,7 @@ export class Renderer {
     }
     this.walkers.end();
     this.runners.end();
-    for (const empty of [this.soldiers, this.toadstools, this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
+    for (const empty of [this.soldiers, this.toadstools, this.puffballs, this.huggers, this.shields, this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
       empty.begin();
       empty.end();
     }
@@ -664,17 +700,20 @@ export class Renderer {
     }
     this.soldiers.end();
 
-    const crowds = { walker: this.walkers, runner: this.runners, toadstool: this.toadstools };
-    for (const c of Object.values(crowds)) c.begin();
-    const base = { walker: { pace: 9, swing: 0.75, size: 1 }, runner: { pace: 17, swing: 1.1, size: 1 }, toadstool: { pace: 5, swing: 0.5, size: 0.95 } };
+    const crowds = { walker: this.walkers, runner: this.runners, toadstool: this.toadstools, puffball: this.puffballs, hugger: this.huggers };
+    for (const c of [...Object.values(crowds), this.shields]) c.begin();
+    const base = { walker: { pace: 9, swing: 0.75, size: 1 }, runner: { pace: 17, swing: 1.1, size: 1 }, toadstool: { pace: 5, swing: 0.5, size: 0.95 }, puffball: { pace: 8, swing: 0.8, size: 0.9 }, hugger: { pace: 11, swing: 0, size: 1 } };
     for (const m of [...sim.monsters].sort((a, b) => b.z - a.z)) {
       const b = base[m.type];
       const phase = sim.time * b.pace + m.id * 2.1;
       const caps = this.caps[m.type];
       const turn = Math.sin(m.id * 5) * 0.2;
-      crowds[m.type].put(m.x, Math.abs(Math.sin(phase)) * 0.08, m.z, turn, Math.sin(phase) * 0.09, b.size, phase, b.swing, m.flash > 0 ? (m.type === 'toadstool' ? 0.22 : 0.6) : 0, caps[m.tint % caps.length]);
+      const up = m.hop ? Math.sin(m.hop.done * Math.PI) * 3 : m.hug ? 0.5 + Math.sin(m.hug.jump * Math.PI) * 2.5 : Math.abs(Math.sin(phase)) * 0.08;
+      crowds[m.type].put(m.x, up, m.z, turn, Math.sin(phase) * 0.09, b.size, phase, b.swing, m.flash > 0 ? (m.type === 'toadstool' ? 0.22 : 0.6) : 0, caps[m.tint % caps.length]);
+      const big = m.type === 'toadstool' ? 1.6 : 0.9;
+      if (m.shield > 0) this.shields.put(m.x, big, m.z + big * 0.95, 0, 0, big, 0, 0, m.shieldFlash > 0 ? 0.6 : 0, WHITE);
     }
-    for (const c of Object.values(crowds)) c.end();
+    for (const c of [...Object.values(crowds), this.shields]) c.end();
   }
 
   private drawRacks(sim: Sim, dt: number): void {

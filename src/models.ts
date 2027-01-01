@@ -270,7 +270,7 @@ export function spikeShape(r: number, h: number): [number, number][] {
   }
   return points;
 }
-interface CapOptions { at?: Vec3; turn?: Vec3; scale?: number; spots?: Spot[]; spotColor?: string; spotScale?: number; seg?: number; ridges?: number }
+export interface CapOptions { at?: Vec3; turn?: Vec3; scale?: number; spots?: Spot[]; spotColor?: string; spotScale?: number; seg?: number; ridges?: number }
 export function cap(parent: THREE.Object3D, shape: [number, number][], color: string, under: string, o: CapOptions = {}) {
   const g = group(parent, o.at, o.turn);
   g.scale.setScalar(o.scale ?? 1);

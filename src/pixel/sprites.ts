@@ -74,7 +74,13 @@ export function dressFor(world: World): void {
   function rank(w: World | null): number {
     return w === world ? 2 : w === null ? 1 : 0;
   }
-  for (const { sheet, frames } of order) for (const [name, list] of Object.entries(frames)) ready.set(name, { sheet, list });
+  for (const { world: from, sheet, frames } of order) {
+    for (const [name, list] of Object.entries(frames)) {
+      ready.set(name, { sheet, list });
+      // Endless mode mixes outfits, so 'snow:walker0' always works too.
+      ready.set(`${from ?? 'bridge'}:${name}`, { sheet, list });
+    }
+  }
 }
 export const hasSprite = (name: string): boolean => ready.has(name);
 export const spriteSize = (name: string): { w: number; h: number } => {

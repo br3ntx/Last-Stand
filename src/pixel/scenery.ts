@@ -204,7 +204,8 @@ export class Scenery {
   }
 
   /** A round patch of light, in steps instead of a smooth fade. */
-  glow(ctx: Ctx, x: number, y: number, r: number, color: string, strength: number): void {
+  glow(ctx: Ctx, x: number, y: number, size: number, color: string, strength: number): void {
+    const r = Math.round(size);
     const key = `${r}${color}`;
     let canvas = this.glows.get(key);
     if (!canvas) {

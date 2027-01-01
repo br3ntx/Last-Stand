@@ -20,6 +20,15 @@ const MIX: Partial<Record<EffectName, [volume: number, gap: number]>> = {
   walker: [0.5, 0.06],
   runner: [0.45, 0.06],
   toadstool: [0.85, 0.1],
+  puffball: [0.65, 0.07],
+  hugger: [0.6, 0.08],
+  shieldHit: [0.26, 0.06],
+  shieldBreak: [0.45, 0.06],
+  swapWarning: [0.5, 0.2],
+  swap: [0.7, 0.2],
+  swapDone: [0.6, 0.2],
+  hug: [0.6, 0.1],
+  pump: [0.4, 0.2],
   coin: [0.3, 0.09],
   lost: [0.6, 0.08],
   burst: [0.62, 0.05],
@@ -31,8 +40,6 @@ const MIX: Partial<Record<EffectName, [volume: number, gap: number]>> = {
   explode: [0.8, 0.1],
 };
 const ROAR: [number, number] = [0.78, 0.1];
-/** Endless mode moves on to the next song after every boss. */
-const ENDLESS_SONGS: SongName[] = ['neon', 'bridge', 'desert', 'snow'];
 /** Steps of a scale where every note goes with every other, for coins. */
 const LADDER = [0, 2, 4, 7, 9, 12];
 
@@ -54,7 +61,6 @@ export class Sound {
   private wanted: { song: SongName; delay: number } | null = null;
   private last: Record<string, number> = {};
   private coins = { step: 0, at: 0 };
-  private endlessSong = 0;
 
   constructor() {
     // Draw the effects ahead of time, a few at a time, so nothing stutters when they first play.
@@ -129,7 +135,6 @@ export class Sound {
   /** The song of a level, from the top. */
   startLevel(level: Level): void {
     this.music?.forget();
-    this.endlessSong = 0;
     this.song(level.world, { delay: 0.35, fade: 0.25 });
   }
 
@@ -180,8 +185,37 @@ export class Sound {
         case 'monsterHit':
           this.hit('hit', { side: side(e.x), pitch: loose(2) });
           break;
+        case 'shieldHit':
+          // Climbs as the number gets close to 0.
+          this.hit('shieldHit', { side: side(e.x), pitch: Math.max(0, 6 - e.left) * 1.2 + loose(0.3) });
+          break;
+        case 'shieldBreak':
+          this.hit('shieldBreak', { side: side(e.x), pitch: e.big ? -4 : loose(1.5) });
+          break;
+        case 'puffballBlast':
+          this.hit('puffball', { side: side(e.x), pitch: loose(1.5) });
+          music?.duck(0.2, 0.15);
+          break;
+        case 'swapWarning':
+          // Higher each second.
+          this.hit('swapWarning', { pitch: (3 - e.left) * 2 });
+          break;
+        case 'swap':
+          this.hit('swap');
+          music?.duck(0.25, 0.4);
+          break;
+        case 'swapDone':
+          this.hit('swapDone');
+          break;
+        case 'hug':
+          this.hit('hug', { side: side(e.x) });
+          break;
+        case 'pump':
+          this.hit('pump', { side: side(e.x), pitch: loose(0.5) });
+          break;
         case 'kill':
-          this.hit(e.type, { side: side(e.x), pitch: loose(1.5) });
+          // A Puffball's blast is louder than the kill itself.
+          if (e.type !== 'puffball') this.hit(e.type, { side: side(e.x), pitch: loose(1.5) });
           if (e.coins) this.coin(side(e.x));
           break;
         case 'lost':
@@ -206,7 +240,8 @@ export class Sound {
         case 'bossDown':
           this.hit('explode', { side: side(e.x) });
           if (e.final) break;
-          if (sim.level.endless) this.song(ENDLESS_SONGS[++this.endlessSong % ENDLESS_SONGS.length], { delay: 1.4, fade: 0.4 });
+          // Endless mode moves on to another world's song, and the zombies dress for it.
+          if (sim.level.endless) this.song(sim.outfit, { delay: 1.4, fade: 0.4 });
           else this.song(sim.level.world, { delay: 1.4, fade: 0.4, carryOn: true });
           break;
         case 'wave':
