@@ -10,9 +10,12 @@ export interface Save extends Gear {
   /** Your best wave in endless mode. */
   endlessBest: number;
   muted: boolean;
+  /** 0 to 10. */
+  musicVolume: number;
+  effectsVolume: number;
 }
 
-const EMPTY: Save = { coins: 0, cleared: 0, endlessBest: 0, muted: false, damage: 1, fireRate: 1 };
+const EMPTY: Save = { coins: 0, cleared: 0, endlessBest: 0, muted: false, musicVolume: 7, effectsVolume: 8, damage: 1, fireRate: 1 };
 
 export function load(): Save {
   try {

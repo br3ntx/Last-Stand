@@ -2,7 +2,8 @@
 
 1. art/sprites.ts poses the 3D models and renders each one twice: flat colors, then light.
 2. pixelize.py turns those into pixel art.
-3. Everything is packed into src/pixel/assets/atlas.png, with the positions in atlas.json.
+3. Everything is packed into src/pixel/assets: one sheet with what every level needs and one for each later world.
+   atlas.json says where each sprite is. The backgrounds are painted by scenes.py.
 
 Needs Node, Python, and: pip install numpy pillow playwright, then: playwright install chromium
 """
@@ -12,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont
 HERE=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,HERE)
 from pixelize import pixelize, hx
 from paint import C, BAY, TAU, disc, fbm, noise, steps
+import scenes
 OUT=os.path.join(HERE,'..','src','pixel','assets'); CACHE=os.path.join(tempfile.gettempdir(),'last-stand-raw.pkl')
 PI=math.pi
 WALK=['#b02fd6','#7a3fe0','#d13bb0']; RUN=['#12b8b0','#2a8de0','#19c7a0']
@@ -33,17 +35,36 @@ for i,c in enumerate(RUN): JOBS[f'runner{i}']=('runner',dict(w=30,h=44,s=11.5,ba
 for l in ('row','rack','bulk'): JOBS['rack_'+l]=('rack',dict(w=64,h=64,s=14,base=18,look=l))
 for k,c,t in (('a','dome','#e0225f'),('b','dome','#7a3fe0'),('c','spike','#12b8b0'),('d','dome','#ff9a2e')):
   JOBS['shroom_'+k]=('shroom',dict(w=44,h=46,s=10.5,base=8,el=20,cap=c,tint=t,n=8)); JOBS['sprout_'+k]=('shroom',dict(w=28,h=30,s=6.2,base=5,el=18,cap=c,tint=t,n=8))
-# Each boss needs one set of frames for every size he appears in: s is that size.
-BOSSES={'king_s':('king',14),'king_m':('king',16),'king_l':('king',19.5),'jelly_l':('jelly',19),'jelly_x':('jelly',22.5)}
+for l in ('row','rack','bulk'): JOBS[f'rack_{l}_3']=('rack',dict(w=54,h=56,s=11.6,base=16,look=l))   # for roads with three lanes
+# Each boss needs one set of frames for every size he appears in: small and medium on the way, large at the end.
 LIFT=[-.35,-.7,-1,-1.08, .85,1,1,.5]; CROUCH=[-.3,-.5,-.7,-.75, 1,1,.8,.3]
-for k,(who,s) in BOSSES.items():
-  o=dict(w=int(s*8.8),h=int(s*8.4),s=s,base=int(s*1.15),el=11,cut=-.05,id=who,n=8)
-  JOBS[k]=('boss',o); JOBS[k+'_hit']=('boss',dict(o,freeze=0,lifts=LIFT,crouch=CROUCH))
+def boss(name,who,s,to=JOBS):
+    n=16 if who=='queen' else 8
+    o=dict(w=int(s*9.6),h=int(s*9),s=s,base=int(s*1.3),el=11,cut=-.05,id=who,n=n); to[name]=('boss',o); to[name+'_hit']=('boss',dict(o,n=8,freeze=0,lifts=LIFT,crouch=CROUCH))
+for name,who,s in (('king_s','king',14),('king_m','king',16),('king_l','king',19.5),('jelly_l','jelly',19),('jelly_x','jelly',22.5)): boss(name,who,s)
+
+# What only one world needs goes on a sheet of its own.
+WORLDS={
+ 'desert':dict(walk=['#b02fd6','#d8246a','#7a3fe0'],run=['#12b8b0','#2f9e8f','#2a8de0'],bosses=(('cactus',11.5,13.2,15.5),('worm',0,0,16.5)),props=(('cactus',12,.02,8),('rock',12,0,1),('bones',11,0,1)),shrooms=(('a','dome','#e0225f'),('b','dome','#d8246a'),('c','dome','#7a3fe0'),('d','spike','#12b8b0'))),
+ 'snow':dict(walk=['#2a7de0','#7a3fe0','#b02fd6'],run=['#e0225f','#12b8b0','#d13bb0'],bosses=(('yeti',12,13.8,16.5),('queen',0,16,19)),props=(('pine',12,.025,8),('snowman',10,.03,8),('crystal',11,0,1),('icerock',12,0,1)),shrooms=(('a','snowy','#2a7de0'),('b','snowy','#7a3fe0'),('c','spike','#e0225f'),('d','snowy','#b02fd6'))),
+ 'neon':dict(walk=['#d86bff','#ff5fb8','#a07bff'],run=['#3df0e0','#5fdcff','#8dff6a'],bosses=(('dj',11.5,13.2,15.5),('mecha',0,0,16)),props=(),shrooms=(('a','dome','#ff5fb8'),('b','dome','#8f5bff'),('c','spike','#3df0e0'),('d','dome','#ffd23d'))),
+}
+SHEETS={}
+for world,o in WORLDS.items():
+    to=SHEETS[world]={}
+    for i,c in enumerate(o['walk']): to[f'walker{i}']=('walker',dict(JOBS['walker0'][1],tint=c))
+    for i,c in enumerate(o['run']): to[f'runner{i}']=('runner',dict(JOBS['runner0'][1],tint=c))
+    for who,*sizes in o['bosses']:
+        for size,s in zip('sml',sizes):
+            if s: boss(f'{who}_{size}',who,s,to)
+    for id,s,sway,n in o['props']: to[id]=('prop',dict(w=60,h=66,s=s,base=10,el=18,id=id,n=n,sway=sway))
+    for k,c,t in o['shrooms']: to['shroom_'+k]=('shroom',dict(w=44,h=48,s=10.5,base=8,el=20,cap=c,tint=t,n=8)); to['sprout_'+k]=('shroom',dict(w=28,h=32,s=6.2,base=5,el=18,cap=c,tint=t,n=8))
 
 def render():
     from playwright.sync_api import sync_playwright
     out=pickle.load(open(CACHE,'rb')) if os.path.exists(CACHE) else {}
-    todo={k:v for k,v in JOBS.items() if k not in out or out[k][0]!=v}
+    every={**JOBS,**{f'{w}/{k}':v for w,jobs in SHEETS.items() for k,v in jobs.items()}}
+    todo={k:v for k,v in every.items() if k not in out or out[k][0]!=v}
     if todo:
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(['npx','--yes','esbuild',os.path.join(HERE,'sprites.ts'),'--bundle','--log-level=error','--outfile='+d+'/s.js'],check=True,shell=os.name=='nt')
@@ -53,7 +74,7 @@ def render():
                 im=lambda u:np.array(Image.open(io.BytesIO(base64.b64decode(u.split(',')[1]))).convert('RGBA'))
                 for k,(kind,o) in todo.items(): out[k]=(( kind,o),[(im(a),im(c)) for a,c in pg.evaluate('([k,o])=>make(k,o)',[kind,o])])
         pickle.dump(out,open(CACHE,'wb'))
-    return {k:out[k][1] for k in JOBS}
+    return {k:out[k][1] for k in every}
 
 # ------------------------------------------------------------------ small things drawn by hand
 INK='#1b1036'
@@ -137,7 +158,7 @@ def logo():
     return out
 TOP=200   # extra sky above, for tall screens
 def sunset():
-    """Title screen: sky, sun and the bridge. The sea gets painted by the game, so it can move."""
+    """Title screen: sky, sun and the bridge. The game paints a moving sea over the still one."""
     W,H,HZ=900,TOP+470,TOP+190; yy,xx=np.mgrid[0:H,0:W]; M=W//2
     t=np.clip((yy[:HZ]-TOP*.55)/(HZ-TOP*.55),0,1); base=np.zeros((H,W,3),np.uint8); base[:HZ]=steps(t,[hx(s) for s in ('#20124f','#2b1a6e','#472286','#6d2c9c','#9a3aa6','#cc4f9c','#f0708a','#ff9a78','#ffc27a','#ffe3a0')],.9); c=C(W,H,base)
     s=TOP+150; c.glow(M,s,90,hx('#ffd08a'),.45); disc(c,M,s,36,'#ffd98a'); disc(c,M,s,33,'#fff0b8'); disc(c,M,s,27,'#fffbe6')
@@ -149,6 +170,7 @@ def sunset():
         c.px(x-5,TOP+70,'#5a2a7a',10,120); c.px(x-5,TOP+70,'#a04a8a',2,120); c.px(x+3,TOP+70,'#3a1c60',2,120)
         for y in range(78,190,22): c.px(x-5,TOP+y,'#3a1c60',10,3); c.px(x-3,TOP+y+8,'#ffc27a',2,3)
     c.px(0,HZ-3,'#3a1c60',W,5); c.px(0,HZ-3,'#a04a8a',W,1)
+    j,i=np.mgrid[0:40,0:W]; v=fbm(W,40,14,9)*.55+np.clip(1-np.abs(i-M)/(20+j*.9),0,1)*.6; c.a[HZ+2:HZ+40]=steps(np.clip(v,0,1),[hx(x) for x in ('#3a1f78','#54288c','#7f3a9c','#c4559a','#ff9a80','#ffe7a8')],.6)[2:]   # a still sea, for the level list
     dy=TOP+226; n=fbm(W,H,22,6); c.a[dy:]=steps(np.clip(n[dy:]*.6+.3-(yy[dy:]-dy)/300,0,1),[hx(s) for s in ('#2a2350','#3b3266','#51457e','#6a5a92','#8a719f')],.6); c.px(0,dy,INK,W,2); c.px(0,dy+2,'#b488b0',W,1)
     for x in range(-10,W,26): k=(x//26)%2; c.px(x,dy-9,INK,26,11); c.px(x,dy-8,'#ff6a3d' if k else '#f3e9f4',26,8); c.px(x,dy-8,'#ffb08a' if k else '#ffffff',26,2); c.px(x,dy-2,'#b03a2c' if k else '#b79cc8',26,2)
     return c.a
@@ -180,21 +202,32 @@ def save(a,name,colors=256):
     if a.shape[-1]==3 and n<=256: im=im.convert('P',palette=Image.ADAPTIVE,colors=n)
     im.save(p,optimize=True); print(name,im.size,n,'colors',os.path.getsize(p)//1024,'KB')
 
+def finish(frames,o,name):
+    eyes=5 if name[:4] in ('walk','runn') else 2
+    pics=[pixelize(a,b,eyes=eyes,round=name in ('soldier','captive','joiner')) for a,b in frames]; return [(p,p.shape[1]//2,p.shape[0]-o['base']) for p in pics]
 def main():
-    os.makedirs(OUT,exist_ok=True); items={}
-    for k,frames in render().items():
-        o=JOBS[k][1]; eyes=5 if k[:4] in ('walk','runn') else 2
-        pics=[pixelize(a,b,eyes=eyes,round=k in ('soldier','captive','joiner')) for a,b in frames]; items[k]=[(p,p.shape[1]//2,p.shape[0]-o['base']) for p in pics]
+    os.makedirs(OUT,exist_ok=True); raw=render(); items={k:finish(raw[k],o,k) for k,(_,o) in JOBS.items()}
     for k in ('isle0','isle1','isle2'): i=int(k[-1]); a=isle((58,44,76)[i],(40,30,50)[i],20+i); items[k]=[(a,a.shape[1]//2,a.shape[0]//2)]
     a,b=divider(); items['divider']=[(a,4,0)]; items['lamp']=[(b,6,7)]
     for i,(w,h,s) in enumerate(((70,20,1),(54,15,2),(90,24,3),(40,12,4))): items[f'cloud{i}']=[(cloud(w,h,s),0,0)]
     items['logo']=[(logo(),90,0)]
     fonts={}
-    for name,file,chars in (('big','press-start-2p.ttf','0123456789+-.,%KM!ABCDEFGHIJKLMNOPQRSTUVWXYZ '),('small','silkscreen.ttf','0123456789+-.,%KM!ABCDEFGHIJKLMNOPQRSTUVWXYZ ')):
+    letters='0123456789+-.,%KM!ABCDEFGHIJKLMNOPQRSTUVWXYZ '
+    for name,file in (('big','press-start-2p.ttf'),('small','silkscreen.ttf')):
         fonts[name]={}
-        for ch,(g,w) in font(name,file,8,chars).items(): items[f'{name}:{ch}']=[(g,1,0)]; fonts[name][ch]=w
-    sheet,pos=pack(items); save(sheet,'atlas.png'); json.dump({'frames':pos,'fonts':fonts},open(os.path.join(OUT,'atlas.json'),'w'),separators=(',',':'))
+        for ch,(g,w) in font(name,file,8,letters).items(): items[f'{name}:{ch}']=[(g,1,0)]; fonts[name][ch]=w
+    sheet,pos=pack(items); save(sheet,'atlas.png'); worlds={}
+    for w,jobs in SHEETS.items():
+        mine={k:finish(raw[f'{w}/{k}'],o,k) for k,(_,o) in jobs.items()}; mine['divider']=[(scenes.wall(w),4,0)]
+        if w=='neon':
+            for i,(a,b) in enumerate(((52,44),(40,58),(64,38))): mine[f'roof{i}']=[(scenes.roof(a,b,i+1),a//2,b)]
+        sheet,worlds[w]=pack(mine); save(sheet,f'atlas-{w}.png')
+    json.dump({'frames':pos,'worlds':worlds,'fonts':fonts},open(os.path.join(OUT,'atlas.json'),'w'),separators=(',',':'))
     save(deck(),'deck.png'); save(sunset(),'sunset.png')
+    save(scenes.dirt_road(),'road-desert.png'); save(scenes.snow_road(),'road-snow.png'); save(scenes.glass_road(),'road-neon.png')
+    save(scenes.sand_tile(),'ground-desert.png'); save(scenes.snow_tile(),'ground-snow.png')
+    save(scenes.city_tile(70,1,['#3b2a8a','#4a2f9e','#2f3aa0','#5a2a8a'],(6,18),1),'city-far.png'); save(scenes.city_tile(34,2,['#ff3d9a','#3df0e0','#ffd23d','#8f5bff'],(4,11),.85),'city-near.png')
+    save(scenes.mesa_scene(),'scene-desert.png'); save(scenes.snow_scene(),'scene-snow.png'); save(scenes.city_scene(),'scene-neon.png')
     for k,a in ICONS.items(): save(a,f'icon-{k}.png')
-    coins=[items['coin'][i][0] for i in range(8)]; save(np.concatenate(coins,1),'icon-coin.png')
+    save(np.concatenate([items['coin'][i][0] for i in range(8)],1),'icon-coin.png')
 if __name__=='__main__': main()

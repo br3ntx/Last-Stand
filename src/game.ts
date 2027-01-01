@@ -30,6 +30,12 @@ export interface Menus {
   onLevels: () => void;
   onBuy: (kind: UpgradeKind) => void;
   onSound: () => void;
+  /** The settings screen. Only the pixel version has one. */
+  onSettings?: () => void;
+  onBack?: () => void;
+  onVolume?: (kind: 'musicVolume' | 'effectsVolume', value: number, done: boolean) => void;
+  showSettings?(save: Save): void;
+  syncSettings?(save: Save): void;
   startRun(sim: Sim, touch: boolean, save: Save): void;
   hidePanel(): void;
   pressMain(): void;
@@ -45,23 +51,23 @@ export interface Menus {
 export interface Look {
   view: (canvas: HTMLCanvasElement) => Promise<View>;
   menus: (root: HTMLElement) => Menus;
-  /** The last level this look can draw. */
-  levels?: number;
 }
 
 type Mode = 'home' | 'playing' | 'paused' | 'ending' | 'ended';
 
-async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void> {
+async function start({ view, menus }: Look): Promise<void> {
   const ui = menus(document.querySelector<HTMLElement>('#ui')!);
   const renderer = await view(canvas);
   renderer.onFloat = (text, style, x, y) => ui.float(text, style, x, y);
   const save = load();
   const sound = new Sound();
-  sound.setMuted(save.muted);
+  sound.setVolumes(save);
+  sound.song('title');
   const touch = matchMedia('(pointer: coarse)').matches;
 
   let mode: Mode = 'home';
-  let level: Level = makeLevel(Math.min(levels, save.cleared + 1));
+  let inSettings = false;
+  let level: Level = makeLevel(Math.min(LEVEL_COUNT, save.cleared + 1));
   let sim = new Sim(level);
   let endWait = 0;
   /** Seconds of slow motion left, after beating a boss. */
@@ -71,12 +77,14 @@ async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void>
 
   const goHome = () => {
     mode = 'home';
-    level = makeLevel(Math.min(levels, save.cleared + 1));
+    level = makeLevel(Math.min(LEVEL_COUNT, save.cleared + 1));
     renderer.prepare(level);
+    sound.music?.muffle(false);
+    sound.song('title');
     ui.showHome(save);
   };
   ui.onPlay = (target) => {
-    sound.click();
+    sound.hit('start');
     level = target === 0 ? makeEndless() : makeLevel(target);
     sim = new Sim(level, Math.floor(Math.random() * 1e9), save);
     renderer.prepare(level);
@@ -84,45 +92,74 @@ async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void>
     slow = 0;
     mode = 'playing';
     ui.startRun(sim, touch, save);
+    sound.startLevel(level);
   };
   ui.onPause = () => {
     if (mode !== 'playing') return;
     mode = 'paused';
+    sound.music?.muffle(true);
     ui.showPause(save);
   };
   ui.onResume = () => {
     if (mode !== 'paused') return;
     mode = 'playing';
+    sound.hit('click');
+    sound.music?.muffle(false);
     ui.hidePanel();
   };
   ui.onQuit = () => {
-    sound.click();
+    sound.hit('back');
     if (mode === 'paused') bank();
     goHome();
   };
   ui.onLevels = () => {
-    sound.click();
+    sound.hit('click');
     ui.showLevels(save);
   };
   ui.onBuy = (kind) => {
     const cost = costOf(kind, save[kind]);
     if (cost === null || cost > save.coins) {
-      sound.denied();
+      sound.hit('denied');
       return;
     }
     save.coins -= cost;
     save[kind]++;
     store(save);
-    sound.buy();
+    sound.hit('buy');
     ui.showHome(save);
   };
   ui.onSound = () => {
     save.muted = !save.muted;
     store(save);
-    sound.setMuted(save.muted);
-    sound.click();
+    sound.setVolumes(save);
+    sound.hit('click');
+    if (inSettings) ui.syncSettings?.(save);
+    else if (mode === 'paused') ui.showPause(save);
+    else ui.showHome(save);
+  };
+  ui.onSettings = () => {
+    inSettings = true;
+    sound.hit('click');
+    // The music has to sound normal here, or you could not tell how loud it is.
+    sound.music?.muffle(false);
+    ui.showSettings?.(save);
+  };
+  ui.onBack = () => {
+    inSettings = false;
+    sound.hit('back');
+    sound.music?.muffle(mode === 'paused');
     if (mode === 'paused') ui.showPause(save);
     else ui.showHome(save);
+  };
+  ui.onVolume = (kind, value, done) => {
+    save[kind] = value;
+    // Moving a slider while everything is off means you want to hear it again.
+    save.muted = false;
+    sound.setVolumes(save);
+    ui.syncSettings?.(save);
+    if (!done) return;
+    store(save);
+    if (kind === 'effectsVolume') sound.hit('walker');
   };
 
   /** Coins are kept however the run ends. */
@@ -136,7 +173,7 @@ async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void>
 
   /** Feedback that is not drawn on the road. */
   function react(events: GameEvent[]): void {
-    sound.play(events, sim.gunLevel);
+    sound.play(events, sim);
     let lost = 0;
     for (const e of events) {
       if (e.kind === 'lost') lost++;
@@ -156,7 +193,8 @@ async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void>
     sim.targetX = Math.max(-sim.halfWidth, Math.min(sim.halfWidth, x));
     if (mode === 'playing' && Math.abs(sim.squadX - sim.targetX) > 1) ui.hideHint();
   };
-  window.addEventListener('pointerdown', () => sound.unlock(), true);
+  // A tap only counts once the finger lifts, a click counts straight away.
+  for (const kind of ['pointerdown', 'pointerup', 'click']) window.addEventListener(kind, () => sound.unlock(), true);
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
     dragFrom = { id: e.pointerId, x: e.clientX, target: sim.squadX };
@@ -179,7 +217,8 @@ async function start({ view, menus, levels = LEVEL_COUNT }: Look): Promise<void>
   window.addEventListener('keydown', (e) => {
     sound.unlock();
     if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (mode === 'playing') ui.onPause();
+      if (inSettings) ui.onBack?.();
+      else if (mode === 'playing') ui.onPause();
       else if (mode === 'paused') ui.onResume();
       return;
     }

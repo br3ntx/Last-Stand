@@ -6,8 +6,8 @@ A browser game that brings those fake mobile ads to life. A hazmat crew holds a 
 
 Double-click one of these. No install needed.
 
-- `play-pixel.html`: the new pixel art version. Levels 1 to 5 so far.
-- `play.html`: the 3D version with all 20 levels and endless mode.
+- `play-pixel.html`: the game, in pixel art. 20 levels, 4 worlds, 8 bosses and endless mode.
+- `play.html`: the older 3D version.
 
 ## Work on it
 
@@ -29,6 +29,7 @@ If PowerShell says running scripts is disabled, use `npm.cmd` in place of `npm`,
 | Computer | Move the mouse, or hold A / D or the arrow keys |
 | Phone | Drag anywhere |
 | Pause | Esc or P |
+| Volume | The gear on the title screen, or Settings in the pause menu |
 | Menus | Enter or Space presses the main button |
 
 ## Where things are
@@ -41,14 +42,18 @@ If PowerShell says running scripts is disabled, use `npm.cmd` in place of `npm`,
 | `src/sim.ts` | The rules. Draws nothing |
 | `src/game.ts` | The main loop, controls and coins, shared by both versions |
 | `src/pixel/render.ts` | Draws the pixel version |
-| `src/pixel/scenery.ts` | Water, fog, spores and the sunset |
+| `src/pixel/scenery.ts` | Ground, water, weather, fog and the title scenes |
+| `src/pixel/worlds.ts` | Colors and pictures of each world |
 | `src/pixel/ui.ts`, `src/pixel/style.css` | Bars and menus of the pixel version |
 | `art/` | Makes the pixel sprites from the 3D models |
 | `src/models.ts` | The characters and tanks, built from simple shapes |
 | `src/bosses.ts` | The eight bosses |
 | `src/surface.ts` | What things are made of: fabric, metal, fur, ice and so on |
 | `src/worlds.ts` | Colors, light and scenery of the four worlds |
-| `src/sound.ts` | Sound effects, made in code |
+| `src/songs.ts` | The music, written as notes you can edit |
+| `src/music.ts` | The instruments that play it |
+| `src/effects.ts` | How each sound effect is made |
+| `src/sound.ts` | Which sound plays when, and how loud |
 | `src/render.ts` | Draws the 3D version |
 | `src/ui.ts`, `src/style.css` | Bars and menus of the 3D version |
 | `scripts/balance.ts` | Bots that play the level to check the difficulty |

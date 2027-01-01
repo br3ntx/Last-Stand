@@ -70,8 +70,9 @@ export type GameEvent =
   | { kind: 'shot'; x: number; z: number }
   | { kind: 'kill'; type: MonsterType; x: number; z: number; coins: number; tint: number }
   | { kind: 'lost'; x: number; z: number }
-  | { kind: 'tankHit'; x: number }
-  | { kind: 'monsterHit' }
+  /** left: how much of the tank's HP is still there, 0 to 1. */
+  | { kind: 'tankHit'; x: number; left: number }
+  | { kind: 'monsterHit'; x: number }
   | { kind: 'bossArrives'; final: boolean }
   | { kind: 'windUp' }
   | { kind: 'wave'; wave: number }
@@ -371,7 +372,7 @@ export class Sim {
       for (const t of fronts) {
         if (Math.abs(b.x - t.x) < RACK_HALF && b.z < t.z + 0.6 && fromZ > t.z - 1) {
           t.hp -= this.damage;
-          this.events.push({ kind: 'tankHit', x: t.x });
+          this.events.push({ kind: 'tankHit', x: t.x, left: Math.max(0, t.hp / t.data.hp) });
           return false;
         }
       }
@@ -390,7 +391,7 @@ export class Sim {
     m.hp -= damage;
     m.flash = 0.09;
     if (m.hp > 0) {
-      this.events.push({ kind: 'monsterHit' });
+      this.events.push({ kind: 'monsterHit', x: m.x });
       return;
     }
     const coins = this.pay(MONSTERS[m.type].coins);

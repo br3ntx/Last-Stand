@@ -6,7 +6,4 @@ import { startGame } from '../game.ts';
 import { PixelView } from './render.ts';
 import { PixelMenus } from './ui.ts';
 
-/** How many levels have been redrawn so far. Raise this as more worlds are added. */
-const LEVELS = 5;
-
-startGame({ view: (canvas) => PixelView.create(canvas), menus: (root) => new PixelMenus(root, LEVELS), levels: LEVELS });
+startGame({ view: (canvas) => PixelView.create(canvas), menus: (root) => new PixelMenus(root) });

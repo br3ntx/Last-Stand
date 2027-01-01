@@ -1,157 +1,233 @@
-// Every sound is made on the spot with the browser's synthesizer, so there are no audio files.
-import type { GameEvent } from './sim.ts';
+// The mixer: decides which effect plays when, how loud and where. Recipes are in effects.ts, songs in songs.ts.
+import { effect, EFFECTS, type EffectName } from './effects.ts';
+import type { Level } from './levels.ts';
+import { Music } from './music.ts';
+import type { GameEvent, Sim } from './sim.ts';
+import type { SongName } from './songs.ts';
 
-type Wave = OscillatorType;
+/** How loud each effect is, and the shortest time between two of them in seconds. */
+const MIX: Partial<Record<EffectName, [volume: number, gap: number]>> = {
+  click: [0.5, 0.03],
+  back: [0.5, 0.03],
+  start: [0.6, 0.1],
+  buy: [0.7, 0.03],
+  denied: [0.5, 0.05],
+  shot: [0.28, 0.075],
+  bigShot: [0.24, 0.085],
+  plasma: [0.24, 0.09],
+  tank: [0.26, 0.07],
+  hit: [0.24, 0.06],
+  walker: [0.5, 0.06],
+  runner: [0.45, 0.06],
+  toadstool: [0.85, 0.1],
+  coin: [0.3, 0.09],
+  lost: [0.6, 0.08],
+  burst: [0.62, 0.05],
+  rescue: [0.65, 0.1],
+  gun: [0.75, 0.1],
+  wave: [0.6, 0.1],
+  windUp: [0.5, 0.1],
+  slam: [0.8, 0.1],
+  explode: [0.8, 0.1],
+};
+const ROAR: [number, number] = [0.78, 0.1];
+/** Endless mode moves on to the next song after every boss. */
+const ENDLESS_SONGS: SongName[] = ['neon', 'bridge', 'desert', 'snow'];
+/** Steps of a scale where every note goes with every other, for coins. */
+const LADDER = [0, 2, 4, 7, 9, 12];
+
+interface Nudge {
+  /** -1 is the left side of the road, 1 the right. */
+  side?: number;
+  /** Semitones up or down. */
+  pitch?: number;
+  volume?: number;
+  delay?: number;
+}
 
 export class Sound {
-  muted = false;
+  music: Music | null = null;
   private audio: AudioContext | null = null;
-  private out: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
+  /** One fader for effects, one for music, one for everything. */
+  private faders: Record<'effects' | 'music' | 'all', GainNode> | null = null;
+  private levels = { effects: 0.8, music: 0.7, all: 1 };
+  private wanted: { song: SongName; delay: number } | null = null;
   private last: Record<string, number> = {};
-  private coinStep = 0;
+  private coins = { step: 0, at: 0 };
+  private endlessSong = 0;
+
+  constructor() {
+    // Draw the effects ahead of time, a few at a time, so nothing stutters when they first play.
+    const queue = [...EFFECTS];
+    const work = () => {
+      const name = queue.shift();
+      if (!name) return;
+      try {
+        effect(name);
+        setTimeout(work, 15);
+      } catch {
+        // No audio in this browser. The game still works.
+      }
+    };
+    setTimeout(work, 300);
+    setInterval(() => this.music?.pump(), 40);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void this.audio?.suspend();
+      else void this.audio?.resume();
+    });
+  }
 
   /** Browsers only allow sound after a tap, click or key press. */
   unlock(): void {
     if (this.audio) {
-      if (this.audio.state === 'suspended') void this.audio.resume();
+      if (this.audio.state !== 'running' && !document.hidden) void this.audio.resume();
       return;
     }
     try {
-      this.audio = new AudioContext();
+      const audio = new AudioContext();
+      this.audio = audio;
+      const limit = audio.createDynamicsCompressor();
+      limit.threshold.value = -9;
+      limit.knee.value = 6;
+      limit.ratio.value = 12;
+      limit.attack.value = 0.002;
+      limit.release.value = 0.12;
+      const fader = (to: AudioNode) => {
+        const gain = audio.createGain();
+        gain.connect(to);
+        return gain;
+      };
+      limit.connect(audio.destination);
+      const all = fader(limit);
+      this.faders = { all, effects: fader(all), music: fader(all) };
+      this.applyLevels();
+      this.music = new Music(audio, this.faders.music);
     } catch {
       return;
     }
-    const squash = this.audio.createDynamicsCompressor();
-    this.out = this.audio.createGain();
-    this.out.connect(squash).connect(this.audio.destination);
-    this.noise = this.audio.createBuffer(1, this.audio.sampleRate, this.audio.sampleRate);
-    const data = this.noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    this.setMuted(this.muted);
+    if (this.wanted) this.music.play(this.wanted.song, { delay: 0.15 });
   }
 
-  setMuted(muted: boolean): void {
-    this.muted = muted;
-    if (this.out) this.out.gain.value = muted ? 0 : 1.1;
+  /** Volumes go from 0 to 10, like the sliders. */
+  setVolumes({ musicVolume, effectsVolume, muted }: { musicVolume: number; effectsVolume: number; muted: boolean }): void {
+    // Ears hear in steps of "twice as loud", so the middle of the slider needs to be less than half.
+    const curve = (v: number) => (v / 10) ** 1.7;
+    this.levels = { music: curve(musicVolume), effects: curve(effectsVolume), all: muted ? 0 : 1 };
+    this.applyLevels();
+  }
+  private applyLevels(): void {
+    if (!this.faders || !this.audio) return;
+    for (const key of ['music', 'effects', 'all'] as const) this.faders[key].gain.setTargetAtTime(this.levels[key], this.audio.currentTime, 0.015);
   }
 
-  /** Stops a sound repeating so fast that it turns into a buzz. */
-  private ready(name: string, gap: number): boolean {
-    if (!this.audio || this.muted) return false;
-    const now = this.audio.currentTime;
-    if (now - (this.last[name] ?? -1) < gap) return false;
+  /** Switches songs. Remembers the choice if the browser does not allow sound yet. */
+  song(song: SongName, options: { delay?: number; fade?: number; carryOn?: boolean } = {}): void {
+    this.wanted = { song, delay: options.delay ?? 0 };
+    this.music?.play(song, options);
+  }
+
+  /** The song of a level, from the top. */
+  startLevel(level: Level): void {
+    this.music?.forget();
+    this.endlessSong = 0;
+    this.song(level.world, { delay: 0.35, fade: 0.25 });
+  }
+
+  // ------------------------------------------------------------ effects
+
+  hit(name: EffectName, { side = 0, pitch = 0, volume = 1, delay = 0 }: Nudge = {}): boolean {
+    const { audio, faders } = this;
+    if (!audio || !faders || !this.levels.all || !this.levels.effects) return false;
+    const [loud, gap] = MIX[name] ?? ROAR;
+    const now = audio.currentTime;
+    const since = now - (this.last[name] ?? -1);
+    // Stops a sound repeating so fast that it turns into a buzz.
+    if (since < gap) return false;
     this.last[name] = now;
+    // In a crowd each one is softer, so a big fight does not bury the music.
+    const crowd = Math.min(1, 0.45 + (since - gap) * 2);
+    const source = audio.createBufferSource();
+    const gain = audio.createGain();
+    const spot = audio.createStereoPanner();
+    source.buffer = effect(name);
+    source.playbackRate.value = 2 ** (pitch / 12);
+    gain.gain.value = loud * volume * crowd;
+    spot.pan.value = Math.max(-1, Math.min(1, side)) * 0.55;
+    source.connect(gain).connect(spot).connect(faders.effects);
+    source.start(now + delay);
     return true;
   }
 
-  private tone(wave: Wave, from: number, to: number, length: number, volume: number, delay = 0): void {
-    const { audio, out } = this;
-    if (!audio || !out || this.muted) return;
-    const t = audio.currentTime + delay;
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    osc.type = wave;
-    osc.frequency.setValueAtTime(from, t);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + length);
-    gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(volume, t + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
-    osc.connect(gain).connect(out);
-    osc.start(t);
-    osc.stop(t + length + 0.02);
-  }
-
-  private hiss(from: number, to: number, length: number, volume: number, type: BiquadFilterType = 'lowpass', delay = 0): void {
-    const { audio, out, noise } = this;
-    if (!audio || !out || !noise || this.muted) return;
-    const t = audio.currentTime + delay;
-    const source = audio.createBufferSource();
-    const filter = audio.createBiquadFilter();
-    const gain = audio.createGain();
-    source.buffer = noise;
-    source.loop = true;
-    filter.type = type;
-    filter.frequency.setValueAtTime(from, t);
-    filter.frequency.exponentialRampToValueAtTime(to, t + length);
-    gain.gain.setValueAtTime(volume, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
-    source.connect(filter).connect(gain).connect(out);
-    source.start(t, Math.random() * 0.5);
-    source.stop(t + length + 0.02);
-  }
-
-  private tune(notes: number[], gap: number, length: number, wave: Wave = 'triangle', volume = 0.3): void {
-    notes.forEach((n, i) => this.tone(wave, n, n, length, volume, i * gap));
-  }
-
-  click(): void {
-    this.tone('triangle', 520, 700, 0.07, 0.22);
-  }
-  buy(): void {
-    this.tune([523, 784, 1047], 0.06, 0.16, 'triangle', 0.28);
-  }
-  denied(): void {
-    this.tone('square', 170, 120, 0.16, 0.12);
-  }
-
-  play(events: GameEvent[], gunLevel: number): void {
+  /** Plays whatever just happened in the game. */
+  play(events: GameEvent[], sim: Sim): void {
+    const { music, audio } = this;
+    if (!audio) return;
+    const side = (x: number) => x / sim.halfWidth;
+    /** A tiny change of pitch each time. */
+    const loose = (amount = 0.7) => (Math.random() * 2 - 1) * amount;
     for (const e of events) {
       switch (e.kind) {
-        case 'shot':
-          if (this.ready('shot', 0.07)) {
-            const pitch = (gunLevel ? 420 : 620) * (0.94 + Math.random() * 0.12);
-            this.tone('triangle', pitch, pitch * 0.4, 0.07, 0.2);
-          }
+        case 'shot': {
+          // More soldiers sound a bit bigger, without getting much louder.
+          const volume = 0.75 + Math.min(1, sim.soldiers.length / 40) * 0.4;
+          this.hit(sim.gunLevel >= 4 ? 'plasma' : sim.gunLevel >= 1 ? 'bigShot' : 'shot', { side: side(e.x), pitch: loose(), volume });
           break;
+        }
         case 'tankHit':
-          if (this.ready('tank', 0.09)) this.tone('sine', 1250 + Math.random() * 250, 900, 0.06, 0.12);
+          // Climbs as the tank gets close to bursting.
+          this.hit('tank', { side: side(e.x), pitch: (1 - e.left) * 9 + loose(0.2), volume: 0.8 + (1 - e.left) * 0.5 });
           break;
         case 'monsterHit':
-          if (this.ready('hit', 0.08)) this.hiss(1400, 500, 0.05, 0.12);
+          this.hit('hit', { side: side(e.x), pitch: loose(2) });
           break;
         case 'kill':
-          if (this.ready('kill', 0.05)) {
-            this.hiss(900, 160, 0.13, 0.5);
-            this.tone('sine', 260, 90, 0.12, 0.3);
-          }
-          if (e.coins && this.ready('coin', 0.08)) {
-            this.coinStep = (this.coinStep + 1) % 5;
-            this.tone('sine', 1319 + this.coinStep * 110, 1568 + this.coinStep * 110, 0.09, 0.11, 0.05);
-          }
+          this.hit(e.type, { side: side(e.x), pitch: loose(1.5) });
+          if (e.coins) this.coin(side(e.x));
           break;
         case 'lost':
-          if (this.ready('lost', 0.09)) this.tone('sawtooth', 420, 130, 0.2, 0.14);
+          this.hit('lost', { side: side(e.x), pitch: loose(1.5) });
           break;
         case 'break':
-          this.tone('sine', 150, 38, 0.5, 0.6);
-          this.hiss(5200, 900, 0.75, 0.3, 'bandpass');
-          if (e.reward.kind === 'gun') this.tune([523, 659, 784, 1047], 0.08, 0.22, 'square', 0.1);
-          else this.tune([659, 880], 0.09, 0.16, 'triangle', 0.24);
+          this.hit('burst', { side: side(e.x) });
+          this.hit(e.reward.kind === 'gun' ? 'gun' : 'rescue', { delay: 0.12, pitch: shortest(music?.major ?? 0) });
+          music?.duck(0.35, 0.25);
           break;
         case 'bossArrives':
-          this.tone('sawtooth', 95, 48, 1.1, 0.34);
-          this.hiss(420, 110, 1.1, 0.34);
+          if (sim.boss) this.hit(`roar-${sim.boss.data.who}`);
+          this.song(e.final ? 'finalBoss' : 'boss', { delay: 1.1, fade: 0.5 });
           break;
         case 'windUp':
-          this.tone('square', 220, 520, 0.75, 0.07);
+          this.hit('windUp', { side: side(sim.boss?.x ?? 0) });
           break;
         case 'bossHit':
-          this.tone('sine', 120, 32, 0.45, 0.7);
-          this.hiss(700, 90, 0.35, 0.45);
+          this.hit('slam', { side: side(e.x) });
+          music?.duck(0.45, 0.25);
           break;
         case 'bossDown':
-          this.tone('sawtooth', 210, 34, 1.2, 0.3);
-          this.hiss(2600, 120, 1.1, 0.42);
+          this.hit('explode', { side: side(e.x) });
+          if (e.final) break;
+          if (sim.level.endless) this.song(ENDLESS_SONGS[++this.endlessSong % ENDLESS_SONGS.length], { delay: 1.4, fade: 0.4 });
+          else this.song(sim.level.world, { delay: 1.4, fade: 0.4, carryOn: true });
           break;
         case 'wave':
-          if (e.wave > 1) this.tune([587, 880], 0.1, 0.18, 'triangle', 0.2);
+          if (e.wave > 1) this.hit('wave', { pitch: shortest(music?.major ?? 0) });
           break;
         case 'end':
-          if (e.won) this.tune([523, 659, 784, 1047, 1319], 0.13, 0.38, 'triangle', 0.3);
-          else this.tune([392, 330, 262, 196], 0.17, 0.4, 'triangle', 0.3);
+          this.song(e.won ? 'win' : 'lose', { delay: e.won ? 1.35 : 0.35, fade: 0.25 });
           break;
       }
     }
   }
+
+  /** Coins climb a scale in the key of the song while you keep collecting them. */
+  private coin(side: number): void {
+    const now = this.audio!.currentTime;
+    if (now - this.coins.at > 0.9) this.coins.step = 0;
+    const pitch = LADDER[this.coins.step % LADDER.length] + shortest(this.music?.major ?? 0);
+    if (!this.hit('coin', { side, pitch, delay: 0.04 })) return;
+    this.coins = { step: this.coins.step + 1, at: now };
+  }
 }
+
+/** Semitones above C, but the short way round: -5 to 6. */
+const shortest = (semitones: number) => (semitones > 6 ? semitones - 12 : semitones);
