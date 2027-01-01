@@ -78,6 +78,8 @@ export interface BossSpawn {
   hp: number;
   scale: number;
   final?: boolean;
+  /** Only walks and swings. Level 1 has it, so the first fight stays easy to read. */
+  simple?: boolean;
   /** 1 is normal. Higher means less time between his swings. */
   fury?: number;
 }
@@ -155,8 +157,8 @@ const LEVEL_1: Level = {
     { hp: 5200, reward: soldiers(7), look: 'bulk' },
   ],
   bosses: [
-    { who: 'king', at: 33, hp: 700, scale: 0.72 },
-    { who: 'king', at: 72, hp: 3800, scale: 1.2, final: true },
+    { who: 'king', at: 33, hp: 700, scale: 0.72, simple: true },
+    { who: 'king', at: 72, hp: 3800, scale: 1.2, final: true, simple: true },
   ],
   swaps: [],
 };
@@ -265,7 +267,7 @@ export function makeLevel(id: number): Level {
   const first = BOSS_ORDER[world * 2];
   const second = BOSS_ORDER[world * 2 + 1];
   const late = (id - 1) % LEVELS_PER_WORLD >= LEVELS_PER_WORLD - 2;
-  const bosses = LEVEL_1.bosses.map((b) => ({ ...b, who: b.final && late ? second : first, hp: b.hp * power, fury: 1 + Math.min(0.35, id * 0.018) }));
+  const bosses = LEVEL_1.bosses.map((b): BossSpawn => ({ ...b, simple: false, who: b.final && late ? second : first, hp: b.hp * power, fury: 1 + Math.min(0.35, id * 0.018) }));
   const final = bosses[bosses.length - 1];
   if (last) {
     final.scale = 1.42;

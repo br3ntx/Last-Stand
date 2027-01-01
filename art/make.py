@@ -36,6 +36,7 @@ for i,c in enumerate(RUN): JOBS[f'runner{i}']=('runner',dict(w=30,h=44,s=11.5,ba
 def extras(world,to):
     to['puffball']=('mob',dict(w=46,h=58,s=12.5,base=7,el=8,of='puffball',world=world,n=8,swing=.9,sway=.1,squash=.07)); to['hugger']=('mob',dict(w=64,h=50,s=12.5,base=6,el=8,of='hugger',world=world,n=8,sway=.06,squash=.05))
 extras('bridge',JOBS)
+JOBS['healer']=('thing',dict(w=46,h=50,s=13,base=8,el=16,of='healer',n=8,sway=.04,squash=.06))   # King Cap's mushroom
 for l in ('row','rack','bulk'): JOBS['rack_'+l]=('rack',dict(w=64,h=64,s=14,base=18,look=l))
 for k,c,t in (('a','dome','#e0225f'),('b','dome','#7a3fe0'),('c','spike','#12b8b0'),('d','dome','#ff9a2e')):
   JOBS['shroom_'+k]=('shroom',dict(w=44,h=46,s=10.5,base=8,el=20,cap=c,tint=t,n=8)); JOBS['sprout_'+k]=('shroom',dict(w=28,h=30,s=6.2,base=5,el=18,cap=c,tint=t,n=8))
@@ -145,6 +146,12 @@ def isle(w,h,seed):
     Y,X=np.mgrid[0:h,0:w]; n=fbm(w,h,12,seed); d=1-np.hypot((X-w/2)/(w/2),(Y-h/2)/(h/2))+(n-.5)*.45; out=np.zeros((h,w,4),np.uint8)
     for lo,col in ((.12,'#dff8ff'),(.17,'#57bff2'),(.22,'#c98a4b'),(.27,'#e9b46a'),(.38,'#f7d48c')): out[d>lo]=(*hx(col),255)
     m=(d>.45)&(n>.5); out[m]=(*hx('#5fbf63'),255); m=(d>.45)&(n>.58); out[m]=(*hx('#3f9a56'),255); return out
+def bubble(f):
+    """Captain Jelly's bubble, seen from the front. It wobbles, and you can see who is inside."""
+    W,H=46,46; Y,X=np.mgrid[0:H,0:W]; t=f/8*TAU; rx,ry=19+1.2*math.sin(t),19-1.2*math.sin(t); d=np.hypot((X-W/2+.5)/rx,(Y-H/2+.5)/ry); a=np.arctan2(Y-H/2,X-W/2); out=np.zeros((H,W,4),np.uint8)
+    out[d<1]=(*hx('#7fd8ff'),56); out[(d<1)&(d>.8)]=(*hx('#a8ecff'),110); out[(d<1.05)&(d>.93)]=(*hx('#ffffff'),235)
+    for lo,hi,c in ((-.4,.5,'#ff9ad0'),(.5,1.3,'#b98aff'),(1.3,2.2,'#3df0e0')): out[(d<1.05)&(d>.93)&(a>lo+.2*math.sin(t))&(a<hi+.2*math.sin(t))]=(*hx(c),235)
+    out[(d>=1.05)&(d<1.11)]=(*hx(INK),255); out[(d>.66)&(d<.82)&(a>-2.6)&(a<-1.75)]=(*hx('#ffffff'),255); out[np.hypot(X-W/2-9,Y-H/2-9)<1.8]=(*hx('#ffffff'),230); return out
 def divider():
     """One piece of the low wall between lanes, and the lamp at its end."""
     c=C(9,22); c.px(1,0,INK,7,22); c.px(2,0,'#b4b9d6',5,22); c.px(2,0,'#ffffff',2,22); c.px(4,0,'#e3e7f5',2,22); c.px(2,0,'#ff6a3d',5,7); c.px(2,0,'#ff9a5c',2,7); c.px(6,0,'#c8412c',1,7); a=np.zeros((22,9,4),np.uint8); a[...,:3]=c.a; a[:,1:8,3]=255
@@ -216,6 +223,7 @@ def main():
     for k in ('isle0','isle1','isle2'): i=int(k[-1]); a=isle((58,44,76)[i],(40,30,50)[i],20+i); items[k]=[(a,a.shape[1]//2,a.shape[0]//2)]
     a,b=divider(); items['divider']=[(a,4,0)]; items['lamp']=[(b,6,7)]
     for i,(w,h,s) in enumerate(((70,20,1),(54,15,2),(90,24,3),(40,12,4))): items[f'cloud{i}']=[(cloud(w,h,s),0,0)]
+    items['bubble']=[(bubble(f),23,42) for f in range(8)]
     items['logo']=[(logo(),90,0)]
     fonts={}
     letters='0123456789+-.,%KM!ABCDEFGHIJKLMNOPQRSTUVWXYZ '

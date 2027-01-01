@@ -6,6 +6,7 @@ import { bossModel, type BossModel } from './bosses.ts';
 import { BOSS_NAMES, LAYOUTS, type BossId, type Lane, type Level, type World } from './levels.ts';
 import * as models from './models.ts';
 import * as mobs from './mobs.ts';
+import { healer } from './props.ts';
 import type { GameEvent, Sim, Tank } from './sim.ts';
 import { isSimple, reflections, setSky, simplify, surfaceMaterial } from './surface.ts';
 import { THEMES, worldModel } from './worlds.ts';
@@ -319,6 +320,7 @@ export class Renderer {
   private huggers: Crowd;
   /** Plain ice here, and without the number. Only the pixel version has one for each world. */
   private shields: Crowd;
+  private healers: Crowd;
   private bullets: Bits;
   private puffs: Bits;
   private glows: Bits;
@@ -391,6 +393,7 @@ export class Renderer {
     this.puffballs = new Crowd(scene, mobs.puffball('bridge'), 30);
     this.huggers = new Crowd(scene, mobs.hugger('bridge'), 20);
     this.shields = new Crowd(scene, mobs.shield('snow'), 260);
+    this.healers = new Crowd(scene, healer(), 8);
 
     const drop = new THREE.SphereGeometry(1, 8, 6);
     const bright = new THREE.MeshBasicMaterial({ toneMapped: false });
@@ -573,6 +576,9 @@ export class Renderer {
           this.stage = 'swapped';
         }
         break;
+      case 'propBreak':
+        for (let i = 0; i < 14; i++) this.emit('puff', event.x, 1.2, event.z, 0.4, 0.5, color.set(event.prop === 'bubble' ? '#7fd8ff' : '#7ae83a').clone(), 6, 4, -6);
+        break;
       case 'puffballBlast':
         this.shake = Math.max(this.shake, 0.5);
         for (let i = 0; i < 26; i++) this.emit('puff', event.x, 1.2, event.z, 0.6, 0.5, color.set(i % 2 ? '#ffb52e' : '#fff6a8').clone(), 9, 4, -6);
@@ -642,7 +648,7 @@ export class Renderer {
     }
     this.walkers.end();
     this.runners.end();
-    for (const empty of [this.soldiers, this.toadstools, this.puffballs, this.huggers, this.shields, this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
+    for (const empty of [this.soldiers, this.toadstools, this.puffballs, this.huggers, this.shields, this.healers, this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
       empty.begin();
       empty.end();
     }
@@ -689,6 +695,8 @@ export class Renderer {
       // Soldiers face away from the camera, or toward it to celebrate.
       this.soldiers.put(s.x, hop, s.z, cheering ? Math.sin(s.id) * 0.4 : Math.PI, Math.sin(phase) * 0.05 * s.pace, 0.86, phase, s.pace * 0.75, 0, WHITE);
     }
+    // The ones a boss has caught. The bubble itself is only in the pixel version.
+    for (const p of sim.props) if (p.kind === 'bubble') this.soldiers.put(p.x, 1 + Math.sin(t * 3 + p.id) * 0.2, p.z, Math.sin(t * 2 + p.id) * 0.6, 0.2, 0.86, t * 14, 0.8, p.flash > 0 ? 0.6 : 0, WHITE);
     // The ones still waiting behind the barricades.
     for (const tank of sim.queues.flat()) {
       if (tank.data.reward.kind !== 'soldiers' || tank.z < -48) continue;
@@ -714,6 +722,9 @@ export class Renderer {
       if (m.shield > 0) this.shields.put(m.x, big, m.z + big * 0.95, 0, 0, big, 0, 0, m.shieldFlash > 0 ? 0.6 : 0, WHITE);
     }
     for (const c of [...Object.values(crowds), this.shields]) c.end();
+    this.healers.begin();
+    for (const p of sim.props) if (p.kind === 'mushroom') this.healers.put(p.x, 0, p.z, 0, Math.sin(t * 5 + p.id) * 0.06, Math.min(1, p.age / 0.45), 0, 0, p.flash > 0 ? 0.5 : 0, WHITE);
+    this.healers.end();
   }
 
   private drawRacks(sim: Sim, dt: number): void {

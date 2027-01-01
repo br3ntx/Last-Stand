@@ -21,8 +21,10 @@ function think(bot: Bot, sim: Sim, random: () => number): number {
       if (random() > bot.dodge) return sim.targetX;
       return boss.targetX > 0 ? -sim.halfWidth : sim.halfWidth;
     }
-    return boss.x;
+    if (!sim.props.length) return boss.x;
   }
+  // Break what he put on the road first, closest one first.
+  const thing = [...sim.props].sort((a, b) => Math.abs(a.x - sim.squadX) - Math.abs(b.x - sim.squadX))[0];
   let near = -Infinity;
   let x = lane('horde');
   for (const m of sim.monsters) {
@@ -34,6 +36,7 @@ function think(bot: Bot, sim: Sim, random: () => number): number {
       x = m.x;
     }
   }
+  if (thing && near <= bot.line) return thing.x;
   const fronts = sim.queues.flatMap((q) => q.slice(0, 1));
   if (near <= bot.line && boss && boss.z > -22) return boss.x;
   if (near > bot.line || fronts.length === 0) return x;

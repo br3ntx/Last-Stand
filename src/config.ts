@@ -110,6 +110,41 @@ export const TANKS = {
   burst: { enabled: true, radius: 6, push: 3, damage: 4 },
 };
 
+/** What bosses put on the road for you to break. HP, healing and so on are shares of the boss's full HP. */
+export const TRICKS = {
+  /** While something is up, he only takes this share of the damage. Breaking a thing costs him as much HP as it had. */
+  guard: 0.1,
+  /** King Cap: they heal him until you break them. */
+  mushroom: {
+    hp: 0.05,
+    radius: 0.85,
+    /** Per second, each. */
+    heal: 0.012,
+    grow: 0.45,
+    z: 0.1,
+    /** He calls the first ones at this much HP, or once he is this close, and a big King Cap calls again later. */
+    calls: [0.75, 0.4],
+    near: -12,
+  },
+  /** Captain Jelly: each one floats off with a soldier inside. */
+  bubble: {
+    hp: 0.02,
+    radius: 0.9,
+    fly: 0.7,
+    z: 0.2,
+    /** How much of the squad he catches at once. */
+    share: 0.12,
+    most: 3,
+    /** Seconds before it drifts away with the soldier. */
+    life: 10,
+    /** Seconds of peace after the last bubble. */
+    every: 12,
+    /** He starts once he is this close, or down to this much HP. */
+    near: -20,
+    hurt: 0.7,
+  },
+};
+
 export const BOSS = {
   walkSpeed: 3.2,
   /** He stops this far in front of the squad and starts swinging. */

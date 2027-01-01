@@ -1,9 +1,9 @@
 // Draws the game as pixel art, looking straight down the road. The rules in sim.ts do not know or care.
-import { BOSS, PUFFBALL, SWAP, type MonsterType } from '../config.ts';
+import { BOSS, PUFFBALL, SWAP, TRICKS, type MonsterType } from '../config.ts';
 import { shortNumber, type FloatStyle } from '../format.ts';
 import type { View } from '../game.ts';
 import { LAYOUTS, type BossId, type Lane, type Level, type World } from '../levels.ts';
-import type { GameEvent, Monster, Sim, Swap, Tank } from '../sim.ts';
+import type { GameEvent, Monster, Prop, Sim, Swap, Tank } from '../sim.ts';
 import { dice, Scenery, TAU } from './scenery.ts';
 import { dressFor, hasSprite, loadSprites, sprite, spriteSize, write, type Ctx } from './sprites.ts';
 import { blast, LOOKS, SHARDS } from './worlds.ts';
@@ -21,12 +21,16 @@ const RED = ['#ffffff', '#ffd0d8', '#ff5c7a', '#a01a50'];
 const AIR = ['#ffffff', '#e8ffb0', '#9dff3a', '#5a8fb0'];
 const PUFF = ['#ffffff', '#fff6a8', '#ffb52e', '#ff6a1c'];
 const HUGGER = ['#ffffff', '#c8fff0', '#4fd08a', '#12805e'];
+const HEAL = ['#ffffff', '#d8ffb0', '#7ae83a', '#2f8a2a'];
+const BUBBLE = ['#ffffff', '#c8f4ff', '#7fd8ff', '#ff9ad0'];
+/** What a boss shouts when he does his trick. */
+const CALLS: Record<Prop['kind'], string> = { mushroom: 'HEAL ME!', bubble: 'BUBBLES!' };
 const SUIT = ['#ffffff', '#ffd0a0', '#ff7a1c', '#a03a10'];
 /** Bullets change color with each new gun: tip, middle, tail. */
 const SHOTS = [['#ffffff', '#ffd23d', '#ff8a1c'], ['#ffffff', '#c8ff5a', '#4fc81c'], ['#ffffff', '#7ff0ff', '#2a9af0'], ['#ffffff', '#ffb0f0', '#f03dc0']];
 
 interface Bit {
-  kind: 'chunk' | 'coin' | 'tank' | 'spark' | 'shard';
+  kind: 'chunk' | 'coin' | 'tank' | 'spark' | 'shard' | 'plus';
   x: number;
   y: number;
   /** How high above the road. */
@@ -311,6 +315,38 @@ export class PixelView implements View {
         this.puff(x, y, 14, PUFF, 20, far * 3.4, 6, 0.5);
         this.mark('crack', x, y, this.look.crack, 4);
         this.shake = Math.max(this.shake, 0.55);
+        break;
+      }
+      case 'trick': {
+        const { boss } = sim;
+        if (!boss) break;
+        const [x, y] = [this.sx(boss.x), this.sy(boss.z)];
+        this.say(CALLS[event.prop], x, y - spriteSize(this.bossSprite(boss.data.who, boss.data.scale)).h * 0.8, event.prop === 'bubble' ? '#a8ecff' : '#b4ff3a', 'big', 1.3);
+        if (event.prop === 'mushroom') this.shake = Math.max(this.shake, 0.4);
+        for (const p of sim.props) this.puff(this.sx(p.x), this.sy(p.z), event.prop === 'bubble' ? 14 : 2, event.prop === 'bubble' ? BUBBLE : this.look.dust, 9, 55, 3);
+        break;
+      }
+      case 'heal': {
+        // Little crosses fly over to him.
+        const { boss } = sim;
+        if (!boss) break;
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        const size = spriteSize(this.bossSprite(boss.data.who, boss.data.scale));
+        const [toX, toY] = [this.sx(boss.x), this.sy(boss.z) - size.h * 0.45];
+        for (let i = 0; i < 2; i++) {
+          const life = 0.6 + i * 0.12;
+          this.bits.push({ kind: 'plus', x: x + i * 8 - 4, y: y - 24, up: 0, vx: (toX - x) / life, vy: (toY - y + 24) / life, vup: 0, pull: 0, size: 1, age: i * -0.14, life, colors: HEAL });
+        }
+        if (Math.random() < 0.34) this.say(`+${shortNumber(event.hp)}`, toX + (Math.random() - 0.5) * 40, toY - size.h * 0.3, '#7ae83a', 'small', 0.7);
+        break;
+      }
+      case 'propBreak': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        const bubble = event.prop === 'bubble';
+        this.puff(x, y, bubble ? 20 : 18, bubble ? BUBBLE : HEAL, 18, bubble ? 90 : 75, bubble ? 3 : 4.5, 0.5);
+        this.rings.push({ x, y: y - (bubble ? 18 : 6), age: 0, color: bubble ? '#a8ecff' : '#b4ff3a', speed: 130 });
+        if (!bubble) this.shake = Math.max(this.shake, 0.4);
+        if (sim.boss && event.last) this.say('HIT HIM!', this.sx(sim.boss.x), this.sy(sim.boss.z) - 40, '#ffe06b', 'big', 0.9);
         break;
       }
       case 'swap':
@@ -718,6 +754,11 @@ export class PixelView implements View {
         y += reach * Math.min(1, this.swing * 2);
         sheet = `${name}_hit`;
         frame = this.swing > 0.9 ? 4 : this.swing > 0.35 ? 5 : 7;
+      } else if (boss.cast > 0 && boss.state !== 'windUp') {
+        // Throws his arm up while he does his trick.
+        sheet = `${name}_hit`;
+        frame = Math.min(3, (0.7 - boss.cast) * 9);
+        y -= 5;
       } else if (boss.state === 'windUp') {
         const k = 1 - boss.timer / BOSS.windUp;
         sheet = `${name}_hit`;
@@ -728,19 +769,84 @@ export class PixelView implements View {
         if (Math.random() < 0.2) this.puff(x + (Math.random() - 0.5) * 50, base, 0, this.look.dust, 1, 16, 2.5);
       }
       const { w, h } = spriteSize(name);
-      const flash = boss.flash > 0 && Math.floor(time * 16) % 4 === 0;
-      if (boss.flash > 0 && Math.random() < 0.35) this.sparks(x + (Math.random() - 0.5) * w * 0.5, base - h * (0.15 + Math.random() * 0.35), 3);
+      // Hits do next to nothing while his things are up, so he does not flinch.
+      const guarded = sim.props.length > 0;
+      const flash = !guarded && boss.flash > 0 && Math.floor(time * 16) % 4 === 0;
+      if (boss.flash > 0 && Math.random() < (guarded ? 0.1 : 0.35)) this.sparks(x + (Math.random() - 0.5) * w * 0.5, base - h * (0.15 + Math.random() * 0.35), 3);
       this.bossShown = { name, x, y: base };
       this.add(y, () => {
         this.scenery.shadow(ctx, x + 4, y + 1, Math.round(w * 0.42), 9);
         sprite(ctx, sheet, frame, x, y, flash);
       });
+      if (guarded) this.addGuard(x, base, w, h, sim.props[0].kind);
     }
     const d = this.dying;
     if (!d) return;
     this.add(d.y, () => {
       this.scenery.shadow(ctx, d.x + 4, d.y + 1, Math.round(spriteSize(d.name).w * 0.42), 9);
       sprite(ctx, `${d.name}_hit`, 0, d.x + Math.sin(d.age * 70) * 3, d.y, Math.floor(d.age * 18) % 2 === 0);
+    });
+  }
+
+  /** A ring of light around a boss who hardly takes damage right now. */
+  private addGuard(x: number, y: number, w: number, h: number, kind: Prop['kind']): void {
+    const colors = kind === 'bubble' ? BUBBLE : HEAL;
+    const { ctx, scenery, time } = this;
+    const [rx, ry] = [w * 0.5, 12];
+    const dots = 22;
+    const ring = (front: boolean) => {
+      for (let i = 0; i < dots; i++) {
+        const a = (i / dots) * TAU + time * 1.6;
+        if (Math.sin(a) > 0 !== front) continue;
+        for (const up of [0.1, 0.42]) {
+          const px = x + Math.cos(a + up * 4) * rx;
+          const py = y - h * up + Math.sin(a + up * 4) * ry * (Math.sin(a + up * 4) > 0 === front ? 1 : 0.9);
+          this.box(px - 1, py - 1, 3, 2, colors[i % 3]);
+        }
+      }
+    };
+    this.add(y - 1, () => {
+      scenery.glow(ctx, x, y - h * 0.3, w * 0.55, colors[2], 0.3 + 0.1 * Math.sin(time * 6));
+      ring(false);
+    });
+    this.add(y + 1, () => ring(true));
+  }
+
+  private addProp(p: Prop): void {
+    const { ctx, scenery, time } = this;
+    const [x, ground] = [Math.round(this.sx(p.x)), this.sy(p.z)];
+    const hit = p.flash > 0.03;
+    const bar = (top: number) => {
+      if (p.hp >= p.maxHp) return;
+      this.box(x - 13, top, 27, 5, INK);
+      this.box(x - 12, top + 1, Math.ceil((25 * p.hp) / p.maxHp), 3, '#ff4a5d');
+    };
+    if (p.kind === 'mushroom') {
+      const grown = Math.min(1, p.age / TRICKS.mushroom.grow);
+      scenery.shadow(ctx, x + 2, ground, 15, 4);
+      if (grown === 1) scenery.glow(ctx, x, ground - 18, 26, '#7ae83a', 0.4 + 0.2 * Math.sin(time * 7 + p.id));
+      this.add(ground, () => {
+        // Pushes up out of the road.
+        const { h } = spriteSize('healer');
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x - 40, ground - h - 20, 80, h + 22);
+        ctx.clip();
+        sprite(ctx, 'healer', time * 9 + p.id, x, ground + Math.round((1 - grown) * h), hit);
+        ctx.restore();
+        bar(ground - h - 5);
+      });
+      return;
+    }
+    const left = TRICKS.bubble.life - p.age;
+    const y = ground - 4 + Math.sin(time * 3 + p.id) * 2 - Math.sin(Math.min(1, p.age / TRICKS.bubble.fly) * Math.PI) * 26 - Math.max(0, 0.6 - left) * 50;
+    scenery.shadow(ctx, x + 2, ground + 2, 12, 3);
+    this.add(ground, () => {
+      // Shakes when it is about to drift away.
+      const shiver = left < 3 ? Math.round(Math.sin(time * 40)) : 0;
+      sprite(ctx, 'captive', time * 11 + p.id, x + shiver, y - 4);
+      sprite(ctx, 'bubble', time * 9 + p.id, x + shiver, y, hit || (left < 3 && Math.floor(time * 8) % 2 === 0));
+      bar(y - 46);
     });
   }
 
@@ -834,6 +940,7 @@ export class PixelView implements View {
       });
     }
     this.addBoss(sim);
+    for (const p of sim.over ? [] : sim.props) this.addProp(p);
     for (const s of sim.soldiers) {
       const [x, y] = [this.sx(s.x), this.sy(s.z)];
       scenery.shadow(ctx, x + 2, y, 7, 3);
@@ -891,6 +998,10 @@ export class PixelView implements View {
         // Tumbles, and blinks away at the end.
         const flat = Math.floor(b.age * 22 + b.size) % 2 === 0;
         if (k < 0.75 || Math.floor(b.age * 30) % 2) this.box(b.x, y, flat ? b.size + 1 : b.size - 1, flat ? b.size - 1 : b.size + 1, b.colors[0]);
+      } else if (b.kind === 'plus') {
+        const color = b.colors[Math.min(2, Math.floor(k * 3))];
+        this.box(b.x - 3, y - 1, 7, 3, color);
+        this.box(b.x - 1, y - 3, 3, 7, color);
       } else if (b.kind === 'spark') this.box(b.x, y, 1, k < 0.5 ? 2 : 1, b.colors[Math.min(3, Math.floor(k * 4))]);
       else this.blob(b.x, y, b.size * (1 - k) + 0.3, b.colors[Math.min(b.colors.length - 1, Math.floor(k * b.colors.length))]);
     }

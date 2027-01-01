@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as M from '../src/models.ts';
 import { bossModel } from '../src/bosses.ts';
 import * as mobs from '../src/mobs.ts';
+import * as props from '../src/props.ts';
 import { THEMES } from '../src/worlds.ts';
 const SS = 6;
 const gl = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, alpha: true });
@@ -78,6 +79,7 @@ Object.assign(window, {
       if (kind === 'boss') r = boss(o.id, o.freeze ?? f, o.freeze != null ? 8 : n, o.lifts ? o.lifts[f] : 0, o.crouch ? o.crouch[f] : 0);
       else if (kind === 'mob') r = person(mob(o.of, o.world), 0, 0, Math.sin(t * T) * (o.sway ?? 0), 1 + Math.cos(t * T * 2) * (o.squash ?? 0), o.pitch ?? 0);
       else if (kind === 'shield') { r = new THREE.Group(); const s = mesh(mob('shield', o.world)); s.position.set(0, o.up, 0.85); s.scale.setScalar(o.size); r.add(s); }
+      else if (kind === 'thing') r = person((made[o.of] ??= (props as any)[o.of]()), 0, 0, Math.sin(t * T) * (o.sway ?? 0), 1 + Math.sin(t * T) * (o.squash ?? 0));
       else if (kind === 'rack') { r = new THREE.Group(); r.add(mesh(M.rackModel(o.look).geometry)); }
       else if (kind === 'shroom') { const q = 1 + Math.sin(t * T) * 0.05; r = person(shroom(o.cap, o.tint), 0, 0, Math.sin(t * T + 1) * 0.03, q); }
       else if (kind === 'prop') r = person(prop(o.id), 0, 0, Math.sin(t * T) * (o.sway ?? 0));

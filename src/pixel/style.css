@@ -42,6 +42,9 @@ button:disabled { cursor: default; color: #b9aee0; --fill: #30256b; --hi: #4a3c9
 .boss [data-part=hp] { color: #ff9a9a; }
 .boss .track { height: calc(var(--px) * 8); background: #4a1430; }
 .boss .track > b { background: #ff3d55; box-shadow: inset 0 var(--px) 0 #ffb0a8, inset 0 calc(var(--px) * -1) 0 #b01840, inset calc(var(--px) * -2) 0 0 #fff; }
+/* Gray and striped while hits hardly count. */
+.boss.guarded [data-part=hp] { color: #aab4d8; }
+.boss.guarded .track > b { background: repeating-linear-gradient(135deg, #7985b8 0 calc(var(--px) * 3), #9aa6d8 0 calc(var(--px) * 6)); box-shadow: inset 0 var(--px) 0 #d6daf2, inset 0 calc(var(--px) * -1) 0 #4a5590, inset calc(var(--px) * -2) 0 0 #fff; }
 .boss .track::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(12.500% - var(--px)), var(--ink) 0 12.500%); }
 .crew, .medals { position: absolute; bottom: calc(var(--px) * 5 + env(safe-area-inset-bottom)); display: flex; align-items: center; }
 .crew { left: max(var(--px) * 5, 50% - var(--px) * 93); gap: calc(var(--px) * 3); height: calc(var(--px) * 14); padding: 0 calc(var(--px) * 4); background: var(--ink); box-shadow: 0 0 0 var(--px) var(--deep), inset 0 var(--px) 0 var(--violet); }

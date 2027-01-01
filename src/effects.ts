@@ -243,6 +243,28 @@ const RECIPES = {
     { wave: 'sine', from: 2700 * vary(0.1), length: 0.12, volume: 0.16, at: 0.03 },
     { wave: 'sine', from: 260, to: 90, length: 0.12, volume: 0.6 },
   ], 1.3)],
+  sprout: [1, () => render([
+    // Three pops out of the ground, each higher.
+    ...[0, 0.1, 0.2].flatMap((at, i): Layer[] => [
+      { wave: 'sine', from: 170 + i * 60, to: 480 + i * 120, at, length: 0.12, volume: 0.6 },
+      { wave: 'noise', type: 'low', from: 1300, to: 300, at, length: 0.14, volume: 0.6, crunch: 3 },
+    ]),
+  ], 1.2)],
+  heal: [1, () => render([
+    { wave: 'triangle', from: 880, length: 0.14, volume: 0.35, hold: 0.2 },
+    { wave: 'triangle', from: 1319, at: 0.08, length: 0.2, volume: 0.35, hold: 0.2 },
+  ])],
+  squash: [2, () => render([
+    { wave: 'sine', from: 420 * vary(0.08), to: 75, length: 0.26, volume: 0.9 },
+    { wave: 'noise', type: 'low', from: 2600, to: 220, length: 0.3, volume: 0.9, crunch: 4 },
+    { wave: 'pulse', duty: 0.25, from: 1319, to: 440, length: 0.2, volume: 0.14 },
+  ], 1.4)],
+  bubbles: [1, () => render([0, 0.07, 0.15, 0.22, 0.3].map((at, i): Layer => ({ wave: 'sine', from: 260 + ((i * 137) % 220), to: 900 + ((i * 211) % 400), at, length: 0.11, volume: 0.5 })))],
+  pop: [3, () => render([
+    { wave: 'sine', from: 520 * vary(0.1), to: 1900, length: 0.05, volume: 0.7 },
+    { wave: 'noise', type: 'high', from: 2600, at: 0.03, length: 0.09, volume: 0.45 },
+    { wave: 'triangle', from: 1568, at: 0.07, length: 0.16, volume: 0.3 },
+  ])],
   swapWarning: [1, () => render([
     // Two notes, like a level crossing.
     { wave: 'pulse', duty: 0.25, from: 784, length: 0.13, volume: 0.3, hold: 0.6 },

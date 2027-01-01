@@ -24,6 +24,11 @@ const MIX: Partial<Record<EffectName, [volume: number, gap: number]>> = {
   hugger: [0.6, 0.08],
   shieldHit: [0.26, 0.06],
   shieldBreak: [0.45, 0.06],
+  sprout: [0.6, 0.1],
+  heal: [0.3, 0.4],
+  squash: [0.6, 0.08],
+  bubbles: [0.55, 0.1],
+  pop: [0.6, 0.06],
   swapWarning: [0.5, 0.2],
   swap: [0.7, 0.2],
   swapDone: [0.6, 0.2],
@@ -195,6 +200,18 @@ export class Sound {
         case 'puffballBlast':
           this.hit('puffball', { side: side(e.x), pitch: loose(1.5) });
           music?.duck(0.2, 0.15);
+          break;
+        case 'trick':
+          this.hit(e.prop === 'bubble' ? 'bubbles' : 'sprout', { side: side(sim.boss?.x ?? 0) });
+          break;
+        case 'heal':
+          this.hit('heal', { side: side(e.x), pitch: shortest(music?.major ?? 0) });
+          break;
+        case 'propHit':
+          this.hit('hit', { side: side(e.x), pitch: 4 + (1 - e.left) * 7 });
+          break;
+        case 'propBreak':
+          this.hit(e.prop === 'bubble' ? 'pop' : 'squash', { side: side(e.x), pitch: loose(1) });
           break;
         case 'swapWarning':
           // Higher each second.

@@ -1,5 +1,5 @@
 // The rules of the game. Nothing in here draws anything, so bots can play it without a screen.
-import { BOSS, GUN, HUGGER, MONSTERS, PUFFBALL, ROAD, SHIELDS, SQUAD, SWAP, TANKS, type MonsterType } from './config.ts';
+import { BOSS, GUN, HUGGER, MONSTERS, PUFFBALL, ROAD, SHIELDS, SQUAD, SWAP, TANKS, TRICKS, type MonsterType } from './config.ts';
 import { LAYOUTS, swapLanes, type Barricade, type BossSpawn, type Lane, type Level, type Reward, type Wave, type World } from './levels.ts';
 import { STARTING_GEAR, valueAt, type Gear } from './upgrades.ts';
 
@@ -81,6 +81,26 @@ export interface Boss {
   /** Where the hit will land. Locked in when the wind-up starts. */
   targetX: number;
   flash: number;
+  /** How many times he has used his trick, and seconds until he may again. */
+  tricks: number;
+  trickWait: number;
+  /** Counts down while he shows that he is doing it. */
+  cast: number;
+}
+
+/** Something a boss put on the road. He hardly takes damage until it is gone. */
+export interface Prop {
+  id: number;
+  kind: 'mushroom' | 'bubble';
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  flash: number;
+  age: number;
+  /** A bubble flies from where the soldier stood to its own spot. */
+  from: { x: number; z: number };
+  to: { x: number; z: number };
 }
 
 export interface Swap {
@@ -122,6 +142,12 @@ export type GameEvent =
   | { kind: 'bossHit'; x: number; z: number; lost: number }
   | { kind: 'break'; x: number; z: number; reward: Reward; look: Barricade['look'] }
   | { kind: 'bossDown'; x: number; z: number; final: boolean }
+  /** A boss does his trick. */
+  | { kind: 'trick'; prop: Prop['kind'] }
+  | { kind: 'propHit'; x: number; left: number }
+  /** last: the boss takes full damage again. */
+  | { kind: 'propBreak'; prop: Prop['kind']; x: number; z: number; hp: number; last: boolean }
+  | { kind: 'heal'; x: number; z: number; hp: number }
   | { kind: 'end'; won: boolean };
 
 /** Half the width of a barricade. */
@@ -186,6 +212,8 @@ export class Sim {
   /** One queue of barricades for each tank lane. The first in each is the one you can hit. */
   queues: Tank[][] = [];
   boss: Boss | null = null;
+  /** What he put on the road. */
+  props: Prop[] = [];
   events: GameEvent[] = [];
 
   private random: () => number;
@@ -249,6 +277,7 @@ export class Sim {
     this.moveTanks(dt);
     this.moveMonsters(dt);
     this.moveBoss(dt);
+    this.moveProps(dt);
     if (this.soldiers.length === 0) this.end(false);
   }
 
@@ -334,6 +363,9 @@ export class Sim {
         timer: 0,
         targetX: 0,
         flash: 0,
+        tricks: 0,
+        trickWait: 0,
+        cast: 0,
       };
       this.events.push({ kind: 'bossArrives', final: !!next.final });
     }
@@ -457,6 +489,7 @@ export class Sim {
         }
       };
       for (const m of this.monsters) consider(m.x, m.z, MONSTERS[m.type].radius);
+      for (const p of this.props) consider(p.x, p.z, TRICKS[p.kind].radius);
       if (this.boss) consider(this.boss.x, this.boss.z, 1.6 * this.boss.data.scale);
 
       const limit = GUN.bulletSpeed * 0.35;
@@ -486,11 +519,19 @@ export class Sim {
           hitZ = m.z;
         }
       }
+      const prop = this.props.find((p) => {
+        const r = TRICKS[p.kind].radius;
+        return p.z > hitZ && p.z - r < fromZ && p.z + r > b.z && Math.abs(p.x - b.x) < r;
+      });
+      if (prop) {
+        this.hurtProp(prop, this.damage);
+        return false;
+      }
       const boss = this.boss;
       if (boss && boss.z > hitZ) {
         const r = 1.6 * boss.data.scale;
         if (boss.z - r < fromZ && boss.z + r > b.z && Math.abs(boss.x - b.x) < r) {
-          this.hurtBoss(this.damage);
+          this.hurtBoss(this.damage * (this.props.length ? TRICKS.guard : 1));
           return false;
         }
       }
@@ -566,10 +607,103 @@ export class Sim {
     this.kills++;
     this.events.push({ kind: 'bossDown', x: boss.x, z: boss.z, final });
     this.boss = null;
+    // Whatever he left behind goes with him, and everyone in a bubble gets out.
+    for (const p of this.props.splice(0)) this.clearProp(p, true);
     this.bossesBeaten++;
     const outfits = this.level.endless?.outfits;
     if (outfits) this.outfit = outfits[this.bossesBeaten % outfits.length];
     if (final) this.end(true);
+  }
+
+  // ------------------------------------------------------------ boss tricks
+
+  private addProp(kind: Prop['kind'], from: Prop['from'], to: Prop['to']): void {
+    const hp = this.boss!.maxHp * TRICKS[kind].hp;
+    this.props.push({ id: this.nextId++, kind, ...from, from, to, hp, maxHp: hp, flash: 0, age: 0 });
+  }
+  private hurtProp(p: Prop, damage: number): void {
+    if (p.hp <= 0) return;
+    p.hp -= damage;
+    p.flash = 0.08;
+    if (p.hp > 0) {
+      this.events.push({ kind: 'propHit', x: p.x, left: p.hp / p.maxHp });
+      return;
+    }
+    this.props = this.props.filter((o) => o !== p);
+    this.clearProp(p, !this.props.length);
+    // It was a part of him.
+    this.hurtBoss(p.maxHp);
+  }
+  private clearProp(p: Prop, last: boolean): void {
+    this.events.push({ kind: 'propBreak', prop: p.kind, x: p.x, z: p.z, hp: p.maxHp, last });
+    if (p.kind !== 'bubble') return;
+    if (this.soldiers.length >= SQUAD.maxSoldiers) this.pay(GUN.fullSquadCoins);
+    this.addSoldier(p.x, p.z, true);
+  }
+
+  /** Spots across the road, from left to right. */
+  private spread(count: number): number[] {
+    const reach = this.halfWidth * (count > 2 ? 0.7 : 0.62);
+    return Array.from({ length: count }, (_, i) => (count > 1 ? (i / (count - 1)) * 2 - 1 : 0) * reach);
+  }
+
+  private moveProps(dt: number): void {
+    for (const p of this.props) {
+      const before = p.age;
+      p.age += dt;
+      p.flash = Math.max(0, p.flash - dt);
+      if (p.kind === 'bubble') {
+        const k = Math.min(1, p.age / TRICKS.bubble.fly);
+        p.x = p.from.x + (p.to.x - p.from.x) * k * (2 - k);
+        p.z = p.from.z + (p.to.z - p.from.z) * k * (2 - k);
+        if (p.age < TRICKS.bubble.life) continue;
+        // Too late for this one.
+        p.hp = 0;
+        this.events.push({ kind: 'lost', x: p.x, z: p.z });
+      } else if (this.boss && p.age > TRICKS.mushroom.grow) {
+        const { boss } = this;
+        boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * TRICKS.mushroom.heal * dt);
+        if (Math.floor(before * 2) !== Math.floor(p.age * 2)) this.events.push({ kind: 'heal', x: p.x, z: p.z, hp: boss.maxHp * TRICKS.mushroom.heal * 0.5 });
+      }
+    }
+    this.props = this.props.filter((p) => p.hp > 0);
+    const { boss } = this;
+    if (!boss) return;
+    boss.cast = Math.max(0, boss.cast - dt);
+    if (this.props.length || boss.data.simple) return;
+    boss.trickWait -= dt;
+    // One thing at a time: not while he swings.
+    if (boss.state === 'windUp' || boss.trickWait > 0) return;
+    if (boss.data.who === 'king') this.callMushrooms(boss);
+    if (boss.data.who === 'jelly') this.blowBubbles(boss);
+    if (!this.props.length) return;
+    boss.tricks++;
+    boss.cast = 0.7;
+    this.events.push({ kind: 'trick', prop: this.props[0].kind });
+  }
+
+  private callMushrooms(boss: Boss): void {
+    const { calls, near, z } = TRICKS.mushroom;
+    const big = boss.data.final || boss.data.scale >= 1;
+    if (boss.tricks >= (big ? calls.length : 1)) return;
+    if (boss.hp > boss.maxHp * calls[boss.tricks] && (boss.tricks > 0 || boss.z < near)) return;
+    for (const x of this.spread(big ? 3 : 2)) this.addProp('mushroom', { x, z }, { x, z });
+  }
+
+  private blowBubbles(boss: Boss): void {
+    const { share, most, near, hurt, every, z } = TRICKS.bubble;
+    if (boss.z < near && boss.hp > boss.maxHp * hurt) return;
+    // Never the last one standing.
+    const here = this.soldiers.flatMap((s, i) => (s.joining ? [] : [i]));
+    const count = Math.min(most, here.length - 1, Math.max(1, Math.round(here.length * share)));
+    if (count < 1) return;
+    boss.trickWait = every;
+    const picked = Array.from({ length: count }, () => here.splice(Math.floor(this.random() * here.length), 1)[0]).sort((a, b) => b - a);
+    const spots = this.spread(count);
+    picked.forEach((index, i) => {
+      const { x, z: back } = this.takeOut(index);
+      this.addProp('bubble', { x, z: back }, { x: spots[i], z });
+    });
   }
 
   private moveTanks(dt: number): void {
@@ -750,11 +884,16 @@ export class Sim {
   }
 
   private removeSoldier(index: number): void {
+    const { x, z } = this.takeOut(index);
+    this.events.push({ kind: 'lost', x, z });
+  }
+
+  private takeOut(index: number): Soldier {
     const s = this.soldiers[index];
-    this.events.push({ kind: 'lost', x: s.x, z: s.z });
     // The last soldier takes the empty place, so the whole squad does not reshuffle.
     const last = this.soldiers.pop()!;
     if (index < this.soldiers.length) this.soldiers[index] = last;
+    return s;
   }
 
   private moveBoss(dt: number): void {

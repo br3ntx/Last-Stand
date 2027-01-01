@@ -149,6 +149,7 @@ export class PixelMenus implements Menus {
     p.name.textContent = BOSS_NAMES[boss.data.who].toUpperCase();
     p.hp.textContent = Math.max(0, Math.ceil(boss.hp)).toLocaleString('en-US');
     p.life.style.width = `${(Math.max(0, boss.hp) / boss.maxHp) * 100}%`;
+    p.boss.classList.toggle('guarded', sim.props.length > 0);
   }
 
   float(text: string, style: FloatStyle, x: number, y: number): void {

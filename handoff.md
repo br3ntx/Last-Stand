@@ -17,6 +17,7 @@ A browser game like the fake mobile ads: one lane has zombies and bosses, the ot
 - **Shields:** the number is how many bullets it takes, whatever the damage. A bursting tank or a Puffball takes off 5, or half if that is more. None on the Big Bridge, so levels start at 6. In endless they start at wave 6 and everyone has one by wave 20. Puffballs and Tank huggers never carry one.
 - **Puffball** (from level 3, endless wave 3): blows up when it dies and hurts everyone close by. If it reaches the squad it takes 2 soldiers.
 - **Tank hugger** (from level 4, endless wave 4): jumps onto the tank and adds HP until you shoot it off, up to 1.5 times what the tank started with.
+- **Boss tricks:** what a boss puts on the road guards him until it is gone, and breaking a thing costs him as much HP as it had. His bar turns gray while he is guarded. In level 1 King Cap has no mushrooms, so the first fight stays the way Heu liked it.
 - **Lane swaps** from level 7, once or twice in levels 7, 9, 10, 12, 13, 15, 16, 18, 19 and 20, and about every 3 waves in endless. Arrows and a countdown for 3 seconds, the wall drops, then tanks and zombies cross. Never while a boss is on the road or about to come. Tanks keep their damage. On 3-lane roads the middle trades with one side.
 - Tanks with a gun show only the gun, without a GUN label (Heu asked for this).
 - Every world dresses its own zombies. In endless mode they change clothes after every boss, together with the music: neon, desert, snow, bridge. The road stays neon.
@@ -48,9 +49,9 @@ Heu approved this plan and the mockups. One step at a time, and he plays each on
 
 1. [x] Shields, Puffball, Tank hugger, outfits
 2. [x] Lanes that swap (Jan 2, 2027)
-3. [ ] New fights for the eight bosses. "Almost no damage" means about 10%
-   - King Cap: mushrooms heal him until you break them. Almost no damage while they stand
-   - Captain Jelly: bubbles trap soldiers, pop them to get the soldiers back. Almost no damage while they float
+3. [ ] New fights for the eight bosses, one world at a time. Big Bridge is done. "Almost no damage" means 10%
+   - [x] King Cap: mushrooms heal him until you break them. Almost no damage while they stand. He calls 2 on his first visit and 3, twice, as the finale
+   - [x] Captain Jelly: bubbles trap soldiers, pop them to get the soldiers back. Almost no damage while they float. Up to 3 at a time. After 10 seconds a bubble drifts off and that soldier is lost
    - Prickles: shoots about 3 spikes, with warning lines, that take up to 2 soldiers each. Every third attack is a smack
    - Sand Maw: normal attacks, but digs in from time to time and heals, a little less each time
    - Big Frost: slams, plus an earthquake on all lanes that you cannot dodge (about 10% of the squad, 5 at most, never the last soldier)
@@ -89,6 +90,7 @@ Heu approved this plan and the mockups. One step at a time, and he plays each on
 - Each character type is one merged mesh drawn many times. New characters should go through `bake()` in `src/models.ts`, which also adds the surfaces and crease shading.
 - Surfaces (cloth, metal, fur, ice and so on) are a list in `src/surface.ts`. A color gets its usual surface by itself, and `of('metal', part)` picks another one.
 - The outfits are in `src/mobs.ts`. Mosskeep's are in there already, but that world is not in the game. The bridge wears the plain ones from `models.ts`.
+- Boss tricks: numbers are `TRICKS` in `src/config.ts`. `Prop` in `src/sim.ts` is one thing on the road, and `moveProps()` decides when a boss does his trick. A new boss needs his own function there, like `callMushrooms()`, and a picture in `addProp()` in `src/pixel/render.ts`. Strong squads kill a boss before he arrives, so a trick has to start from lost HP too, not only from being close.
 - Lane swaps: timing is `SWAP` in `src/config.ts`, which levels and when is `SWAPS` in `src/levels.ts`, and `moveLanes()` in `src/sim.ts` does it. `sim.lanes` changes during a run, so always read it fresh.
 - Numbers for the new zombies are `SHIELDS`, `PUFFBALL` and `HUGGER` in `src/config.ts`. How many show up, and from which level, is `SPECIALS`, `specials()` and `shieldFor()` in `src/levels.ts`.
 - Bosses are in `src/bosses.ts`. The part inside `weaponArm()` is what swings. Who appears in which level is decided in `makeLevel()` in `src/levels.ts`.
