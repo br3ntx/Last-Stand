@@ -1,0 +1,726 @@
+// Draws the game as pixel art, looking straight down the road. The rules in sim.ts do not know or care.
+import { BOSS } from '../config.ts';
+import { shortNumber, type FloatStyle } from '../format.ts';
+import type { View } from '../game.ts';
+import { LAYOUTS, type BossId, type BossSpawn, type Lane, type Level } from '../levels.ts';
+import type { GameEvent, Sim, Tank } from '../sim.ts';
+import { dice, Scenery, TAU } from './scenery.ts';
+import { loadSprites, sprite, spriteSize, write, type Ctx } from './sprites.ts';
+
+const INK = '#1b1036';
+/** Half the width of the road in pixels, and the whole bridge with its cables. */
+const ROAD_HALF = 79;
+const DECK_WIDTH = 195;
+/** Height of the bar at the top. */
+const BAR = 27;
+const FRONT_Z = 3.4;
+const SPAWN_Z = -44;
+
+/** Spores, by cap color: first flash, then the color, then dark. */
+const SPORES: Record<'walker' | 'runner', string[][]> = {
+  walker: [['#ffffff', '#f0b4ff', '#c04be8', '#6a2bb0'], ['#ffffff', '#cdb8ff', '#8f5bff', '#4a2a9e'], ['#ffffff', '#ffc2ea', '#e84bbd', '#8a2a86']],
+  runner: [['#ffffff', '#c8ffe8', '#3df0c0', '#158a80'], ['#ffffff', '#c2e8ff', '#4fb0ff', '#2a5ab0'], ['#ffffff', '#ccffd8', '#4fe0a0', '#1a8a60']],
+};
+const RED = ['#ffffff', '#ffd0d8', '#ff5c7a', '#a01a50'];
+const SMOKE = ['#ffffff', '#fff6a8', '#c8b8a8', '#7985a3'];
+const AIR = ['#ffffff', '#e8ffb0', '#9dff3a', '#5a8fb0'];
+const SUIT = ['#ffffff', '#ffd0a0', '#ff7a1c', '#a03a10'];
+/** Bullets change color with each new gun: tip, middle, tail. */
+const SHOTS = [['#ffffff', '#ffd23d', '#ff8a1c'], ['#ffffff', '#c8ff5a', '#4fc81c'], ['#ffffff', '#7ff0ff', '#2a9af0'], ['#ffffff', '#ffb0f0', '#f03dc0']];
+
+interface Bit {
+  kind: 'chunk' | 'coin' | 'tank' | 'spark';
+  x: number;
+  y: number;
+  /** How high above the road. */
+  up: number;
+  vx: number;
+  vy: number;
+  vup: number;
+  pull: number;
+  size: number;
+  age: number;
+  life: number;
+  colors: string[];
+}
+interface Words {
+  text: string;
+  x: number;
+  y: number;
+  age: number;
+  life: number;
+  color: string;
+  font: 'big' | 'small';
+}
+interface Mark {
+  x: number;
+  y: number;
+  age: number;
+  life: number;
+  seed: number;
+  kind: 'goo' | 'crack';
+  color: string;
+}
+interface Ring {
+  x: number;
+  y: number;
+  age: number;
+  color: string;
+  speed: number;
+}
+
+/** Which set of boss sprites fits how big he is this time. */
+function bossSprite(boss: Pick<BossSpawn, 'who' | 'scale'>): string {
+  if (boss.who === 'jelly') return boss.scale > 1.3 ? 'jelly_x' : 'jelly_l';
+  return boss.scale < 0.8 ? 'king_s' : boss.scale < 1 ? 'king_m' : 'king_l';
+}
+
+export class PixelView implements View {
+  onFloat: (text: string, style: FloatStyle, x: number, y: number) => void = () => {};
+
+  private canvas: HTMLCanvasElement;
+  private ctx: Ctx;
+  private scenery: Scenery;
+  private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** Size of the picture in its own pixels, and how big one of them is on the screen. */
+  private w = 195;
+  private h = 422;
+  private scale = 2;
+  private middle = 97;
+
+  // How the road maps to the screen.
+  private lanes: Lane[] = LAYOUTS['horde-tanks'];
+  private wide = ROAD_HALF / 5.2;
+  private frontY = 310;
+  private near = 12;
+  private bend = 16;
+
+  private time = 0;
+  private shake = 0;
+  private flash = 0;
+  private bits: Bit[] = [];
+  private words: Words[] = [];
+  private marks: Mark[] = [];
+  private rings: Ring[] = [];
+  private muzzles: { x: number; y: number; age: number }[] = [];
+  private hits = new Map<number, number>();
+  private shownHp = new Map<number, number>();
+  private order: { y: number; draw: () => void }[] = [];
+
+  private bossShown: { name: string; x: number; y: number } | null = null;
+  private swing = 0;
+  private swingTo = 0;
+  private dying: { name: string; x: number; y: number; age: number; final: boolean } | null = null;
+  private homeBoss: BossId = 'king';
+
+  private constructor(canvas: HTMLCanvasElement, scenery: Scenery) {
+    this.canvas = canvas;
+    this.scenery = scenery;
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.resize();
+  }
+  static async create(canvas: HTMLCanvasElement): Promise<PixelView> {
+    const [scenery] = await Promise.all([Scenery.load(), loadSprites()]);
+    return new PixelView(canvas, scenery);
+  }
+
+  // ------------------------------------------------------------ size and position
+
+  resize(): void {
+    const sharp = window.devicePixelRatio || 1;
+    const [width, height] = [window.innerWidth, window.innerHeight];
+    // Every game pixel covers a whole number of screen pixels, or the art gets uneven.
+    const tall = width > height * 1.1 ? 264 : 380;
+    const whole = Math.max(1, Math.floor(Math.min((width * sharp) / DECK_WIDTH, (height * sharp) / tall)));
+    this.scale = whole / sharp;
+    this.w = Math.ceil(width / this.scale);
+    this.h = Math.ceil(height / this.scale);
+    this.middle = Math.floor(this.w / 2);
+    this.canvas.width = this.w;
+    this.canvas.height = this.h;
+    this.canvas.style.width = `${this.w * this.scale}px`;
+    this.canvas.style.height = `${this.h * this.scale}px`;
+    document.documentElement.style.setProperty('--px', `${this.scale}px`);
+    this.ctx.imageSmoothingEnabled = false;
+
+    const room = Math.max(64, Math.min(112, this.h * 0.27));
+    this.frontY = Math.round(this.h - room);
+    this.near = Math.min(12.6, (room - 8) / 8.2);
+    // Steps get shorter with distance, so the whole road fits. Find how much.
+    const span = this.frontY - BAR + 4;
+    const far = FRONT_Z - SPAWN_Z;
+    if (this.near * far <= span) {
+      this.near = span / far;
+      this.bend = 1e6;
+    } else {
+      let [low, high] = [0.5, 2000];
+      for (let i = 0; i < 40; i++) {
+        const mid = (low + high) / 2;
+        if (this.near * mid * Math.log(1 + far / mid) < span) low = mid;
+        else high = mid;
+      }
+      this.bend = low;
+    }
+  }
+
+  private sx(x: number): number {
+    return this.middle + x * this.wide;
+  }
+  private sy(z: number): number {
+    const away = FRONT_Z - z;
+    return away <= 0 ? this.frontY - away * this.near : this.frontY - this.near * this.bend * Math.log(1 + away / this.bend);
+  }
+  roadXAt(clientX: number): number {
+    return (clientX / this.scale - this.middle) / this.wide;
+  }
+  toScreen(x: number, _y: number, z: number): { x: number; y: number } {
+    return { x: this.sx(x) * this.scale, y: this.sy(z) * this.scale };
+  }
+
+  prepare(level: Level): void {
+    this.lanes = LAYOUTS[level.layout];
+    this.wide = ROAD_HALF / this.lanes[this.lanes.length - 1].right;
+    this.homeBoss = level.bosses.at(-1)?.who === 'jelly' ? 'jelly' : 'king';
+  }
+  reset(): void {
+    this.bits = [];
+    this.words = [];
+    this.marks = [];
+    this.rings = [];
+    this.muzzles = [];
+    this.hits.clear();
+    this.shownHp.clear();
+    this.bossShown = null;
+    this.dying = null;
+    this.shake = this.flash = this.swing = 0;
+  }
+
+  // ------------------------------------------------------------ effects
+
+  private puff(x: number, y: number, up: number, colors: string[], count: number, speed: number, size: number, life = 0.45): void {
+    if (this.bits.length > 420) return;
+    for (let i = 0; i < count; i++) {
+      const turn = ((i + Math.random() * 0.8) / count) * TAU;
+      const v = speed * (0.35 + Math.random() * 0.75);
+      this.bits.push({
+        kind: 'chunk', x, y, up, vx: Math.cos(turn) * v, vy: Math.sin(turn) * v * 0.6, vup: speed * (0.2 + Math.random() * 0.6), pull: speed * 2.2,
+        size: size * (0.6 + Math.random() * 0.7), age: 0, life: life * (0.7 + Math.random() * 0.6), colors,
+      });
+    }
+  }
+  private sparks(x: number, y: number, count: number): void {
+    if (this.bits.length > 420) return;
+    for (let i = 0; i < count; i++) {
+      this.bits.push({
+        kind: 'spark', x, y, up: 0, vx: (Math.random() - 0.5) * 90, vy: 20 + Math.random() * 60, vup: 0, pull: 0,
+        size: 1, age: 0, life: 0.12 + Math.random() * 0.14, colors: ['#ffffff', '#fff6a8', '#ffd23d', '#ff8a2a'],
+      });
+    }
+  }
+  private coins(x: number, y: number, count: number, spread: number): void {
+    for (let i = 0; i < count; i++) {
+      this.bits.push({
+        kind: 'coin', x, y, up: 12, vx: (Math.random() - 0.5) * spread, vy: (Math.random() - 0.5) * spread * 0.5, vup: 90 + Math.random() * 50, pull: 330,
+        size: 1, age: Math.random() * -0.1, life: 0.85 + Math.random() * 0.2, colors: [],
+      });
+    }
+  }
+  private say(text: string, x: number, y: number, color: string, font: Words['font'] = 'big', life = 0.9): void {
+    if (this.words.length > 16) this.words.shift();
+    this.words.push({ text, x, y, age: 0, life, color, font });
+  }
+  private mark(kind: Mark['kind'], x: number, y: number, color: string, life: number): void {
+    if (this.marks.length > 50) this.marks.shift();
+    this.marks.push({ kind, x, y, color, life, age: 0, seed: 1 + Math.floor(Math.random() * 1e6) });
+  }
+
+  private play(event: GameEvent, sim: Sim): void {
+    switch (event.kind) {
+      case 'shot':
+        // Only the front rows flash, or you could not see your own squad.
+        if (event.z < FRONT_Z + 0.4) this.muzzles.push({ x: this.sx(event.x) + 4, y: this.sy(event.z + 1) - 34, age: 0 });
+        break;
+      case 'kill': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        if (event.type === 'toadstool') {
+          this.puff(x, y, 26, RED, 26, 95, 5, 0.6);
+          this.rings.push({ x, y, age: 0, color: '#ffd0d8', speed: 150 });
+          this.coins(x, y, event.coins ? 7 : 0, 90);
+          this.mark('goo', x, y, '#a01a50', 9);
+          this.shake = Math.max(this.shake, 0.4);
+          break;
+        }
+        const colors = SPORES[event.type][event.tint % 3];
+        this.puff(x, y, 13, colors, 8, 52, 3);
+        if (Math.random() < 0.5) this.mark('goo', x, y, colors[3], 5);
+        if (event.coins) this.coins(x, y, 1, 20);
+        break;
+      }
+      case 'lost': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        this.puff(x, y, 14, SUIT, 10, 60, 3);
+        this.say('-1', x, y - 34, '#ff8f9a');
+        break;
+      }
+      case 'bossHit': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        this.swing = 1;
+        this.swingTo = y;
+        this.shake = 1;
+        this.flash = 0.05;
+        this.rings.push({ x, y, age: 0, color: '#ffffff', speed: 190 }, { x, y, age: -0.05, color: '#ffd23d', speed: 190 });
+        this.puff(x, y, 2, SMOKE, 22, 120, 5, 0.6);
+        this.mark('crack', x, y, INK, 6);
+        break;
+      }
+      case 'break': {
+        const [x, y] = [this.sx(event.x), this.sy(event.z)];
+        this.shake = Math.max(this.shake, 0.6);
+        const tanks = event.look === 'row' ? 4 : event.look === 'rack' ? 7 : 5;
+        for (let i = 0; i < tanks; i++) {
+          this.bits.push({ kind: 'tank', x: x + (i / tanks - 0.4) * 46, y, up: 10, vx: (Math.random() - 0.5) * 150, vy: (Math.random() - 0.3) * 40, vup: 130 + Math.random() * 80, pull: 420, size: 1, age: 0, life: 0.9, colors: [] });
+        }
+        this.puff(x - 12, y, 14, AIR, 14, 85, 5, 0.6);
+        this.puff(x + 12, y, 14, AIR, 14, 85, 5, 0.6);
+        this.rings.push({ x, y, age: 0, color: '#e8ffb0', speed: 170 }, { x, y, age: -0.05, color: '#9dff3a', speed: 170 });
+        if (event.reward.kind === 'soldiers') this.say(`+${event.reward.count} CREW`, x, y - 50, '#b4ff3a', 'big', 1.1);
+        else this.say('NEW GUN!', x, y - 50, SHOTS[Math.min(3, sim.gunLevel)][1], 'big', 1.6);
+        break;
+      }
+      case 'bossDown': {
+        const shown = this.bossShown;
+        if (shown) this.dying = { ...shown, age: 0, final: event.final };
+        this.bossShown = null;
+        this.shake = 1;
+        break;
+      }
+      case 'end':
+        // Whoever is left falls apart when the big boss does.
+        if (event.won) for (const m of sim.monsters) this.puff(this.sx(m.x), this.sy(m.z), 13, m.type === 'toadstool' ? RED : SPORES[m.type][m.tint % 3], 7, 60, 3.5);
+        break;
+      case 'bossArrives':
+        this.say(event.final ? 'BOSS!' : 'WATCH OUT!', this.middle, this.h * 0.32, '#ff8a9a', 'big', 1.5);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private moveEffects(dt: number): void {
+    const age = <T extends { age: number; life?: number }>(list: T[], life: number): T[] =>
+      list.filter((e) => {
+        e.age += dt;
+        return e.age < (e.life ?? life);
+      });
+    this.bits = age(this.bits, 1);
+    this.words = age(this.words, 1);
+    this.marks = age(this.marks, 1);
+    this.rings = age(this.rings, 0.3);
+    this.muzzles = age(this.muzzles, 0.05);
+    for (const b of this.bits) {
+      if (b.age < 0) continue;
+      if (b.kind === 'coin' && b.age > 0.42) {
+        // Off to the counter at the top.
+        const k = Math.min(1, dt * 11);
+        const [tx, ty] = [Math.min(this.w - 50, this.middle + 150), 12];
+        b.x += (tx - b.x) * k;
+        b.y += (ty - (b.y - b.up)) * k;
+        if (Math.hypot(tx - b.x, ty - b.y + b.up) < 6) b.age = b.life;
+        continue;
+      }
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.up += b.vup * dt;
+      b.vup -= b.pull * dt;
+      if (b.up < 0) {
+        b.up = 0;
+        b.vup *= -0.45;
+        b.vx *= 0.6;
+      }
+      if (b.kind === 'chunk') {
+        b.vx *= 1 - dt * 3;
+        b.vy *= 1 - dt * 3;
+      }
+    }
+    for (const w of this.words) w.y -= dt * 22 * (1 - w.age / w.life);
+    this.shake = Math.max(0, this.shake - dt * 2.8);
+    this.flash = Math.max(0, this.flash - dt);
+    this.swing = Math.max(0, this.swing - dt * 2.1);
+    for (const [id, left] of this.hits) this.hits.set(id, left - dt);
+
+    const d = this.dying;
+    if (!d) return;
+    const before = d.age;
+    d.age += dt;
+    // A string of small blasts, then one big one.
+    if (Math.floor(before * 15) !== Math.floor(d.age * 15) && d.age < 0.6) {
+      const { w, h } = spriteSize(d.name);
+      this.puff(d.x + (Math.random() - 0.5) * w * 0.7, d.y, Math.random() * h * 0.7, ['#ffffff', '#fff6a8', '#ffd23d', '#ff8a2a'], 9, 60, 4, 0.35);
+    }
+    if (d.age > 0.6) {
+      this.puff(d.x, d.y, 34, AIR, 26, 190, 7, 0.8);
+      this.puff(d.x, d.y, 34, SPORES.walker[1], 26, 130, 7, 0.9);
+      for (let i = 0; i < 3; i++) this.rings.push({ x: d.x, y: d.y, age: i * -0.06, color: ['#ffffff', '#9dff3a', '#8f5bff'][i], speed: 330 });
+      this.coins(d.x, d.y, d.final ? 26 : 9, 190);
+      this.mark('goo', d.x, d.y, '#4fa81c', 12);
+      this.shake = 1;
+      this.flash = 0.07;
+      this.dying = null;
+    }
+  }
+
+  // ------------------------------------------------------------ drawing
+
+  private box(x: number, y: number, w: number, h: number, color: string): void {
+    this.ctx.fillStyle = color;
+    this.ctx.fillRect(Math.round(x), Math.round(y), w, h);
+  }
+  private blob(x: number, y: number, r: number, color: string): void {
+    this.ctx.fillStyle = color;
+    if (r < 0.8) {
+      this.ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+      return;
+    }
+    const rows = Math.floor(r);
+    for (let j = -rows; j <= rows; j++) {
+      const half = Math.round(Math.sqrt(Math.max(0, r * r - j * j)));
+      this.ctx.fillRect(Math.round(x) - half, Math.round(y) + j, half * 2 + 1, 1);
+    }
+  }
+  private oval(x: number, y: number, rx: number, ry: number, color: string): void {
+    this.ctx.fillStyle = color;
+    const count = Math.ceil(rx * 7);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU;
+      this.ctx.fillRect(Math.round(x + Math.cos(a) * rx), Math.round(y + Math.sin(a) * ry), 1, 1);
+    }
+  }
+
+  private drawRoad(): void {
+    const { ctx, scenery, middle, h, time } = this;
+    scenery.sea(ctx, this.w, h, middle, time);
+    this.drawIslands();
+    const { deck } = scenery;
+    ctx.drawImage(deck, middle - 97, h - deck.height);
+    // Lane lines near the squad, and a low wall further up that keeps the lanes apart.
+    const wallEnd = Math.round(this.sy(-1.8));
+    for (let i = 0; i < this.lanes.length - 1; i++) {
+      const x = Math.round(this.sx(this.lanes[i].right));
+      for (let y = h - 15; y > wallEnd + 12; y -= 26) {
+        this.box(x - 2, y, 4, 15, '#dfe5f2');
+        this.box(x + 1, y, 1, 15, '#b0bad2');
+      }
+      for (let y = wallEnd - 22; y > -22; y -= 22) {
+        this.box(x + 4, y, 3, 22, '#484c6c');
+        sprite(ctx, 'divider', 0, x, y);
+      }
+      sprite(ctx, 'lamp', 0, x, wallEnd);
+      if (Math.sin(time * 5) > -0.3) scenery.glow(ctx, x, wallEnd, 14, '#ffd23d', 0.5);
+    }
+  }
+
+  /** Little sandbanks, when the screen is wide enough to see the sea. */
+  private drawIslands(): void {
+    const side = this.middle - 104;
+    if (side < 50) return;
+    const random = dice(11);
+    for (let y = 10; y < this.h + 30; y += 62) {
+      for (const way of [-1, 1]) {
+        const [a, b, c, d] = [random(), random(), random(), random()];
+        if (a < 0.28) continue;
+        const x = this.middle + way * (104 + 34 + b * Math.max(0, side - 62));
+        const at = y + c * 34;
+        sprite(this.ctx, `isle${Math.floor(d * 3)}`, 0, x, at + Math.sin(this.time * 1.3 + a * 9) * 0.8);
+        const kind = 'abcd'[Math.floor(a * 4)];
+        this.scenery.shadow(this.ctx, x + 4, at + 3, 9, 2);
+        sprite(this.ctx, d > 0.5 ? `shroom_${kind}` : `sprout_${kind}`, this.time * 5 + a * 8, x - 4, at + 3);
+        if (b > 0.4) sprite(this.ctx, `sprout_${'cabd'[Math.floor(b * 4)]}`, this.time * 5 + b * 8, x + 11, at + 8, false, true);
+      }
+    }
+  }
+
+  private drawMarks(): void {
+    for (const m of this.marks) {
+      const random = dice(m.seed);
+      const left = 1 - m.age / m.life;
+      if (m.kind === 'goo') {
+        for (let i = 0; i < 9; i++) {
+          const [a, r, keep] = [random() * TAU, random() * 9, random()];
+          if (keep < left * 1.3) this.box(m.x + Math.cos(a) * r, m.y + Math.sin(a) * r * 0.5, 1 + Math.floor(random() * 3), 1, m.color);
+        }
+        continue;
+      }
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * TAU + random();
+        let [x, y] = [m.x, m.y];
+        for (let k = 0; k < 13 * Math.min(1, left * 2); k++) {
+          x += Math.cos(a) * 2.6 + (random() - 0.5) * 2;
+          y += Math.sin(a) * 1.5 + (random() - 0.5) * 1.2;
+          this.box(x, y, k < 6 ? 2 : 1, 1, '#2b2c4a');
+        }
+      }
+    }
+  }
+
+  private add(y: number, draw: () => void): void {
+    this.order.push({ y, draw });
+  }
+
+  private addTank(tank: Tank, front: boolean): void {
+    const { ctx, scenery, time } = this;
+    const { look, reward } = tank.data;
+    const x = Math.round(this.sx(tank.x));
+    let y = Math.round(this.sy(tank.z));
+    const before = this.shownHp.get(tank.id) ?? tank.hp;
+    if (tank.hp < before - 0.01) this.hits.set(tank.id, 0.07);
+    this.shownHp.set(tank.id, tank.hp);
+    const hit = (this.hits.get(tank.id) ?? 0) > 0;
+    if (hit) y += Math.floor(time * 40) % 2;
+    this.add(y, () => {
+      const tall = look === 'row' ? 24 : 44;
+      if (reward.kind === 'soldiers') {
+        // The ones waiting to be freed jump up and down behind it.
+        const shown = Math.min(6, reward.count);
+        for (let i = 0; i < shown; i++) {
+          const row = Math.floor(i / 3);
+          const inRow = Math.min(3, shown - row * 3);
+          const cx = x + ((i % 3) - (inRow - 1) / 2) * 18;
+          const jump = Math.max(0, Math.sin(time * 7 + i * 1.9)) * 4;
+          sprite(ctx, 'captive', time * 8 + i * 3, cx, y - (look === 'row' ? 22 : 40) - (shown > 3 ? (1 - row) * 9 : 0) - jump);
+        }
+      } else {
+        const gy = y - tall - 24 + Math.sin(time * 3) * 2;
+        scenery.glow(ctx, x, gy, 24, '#ffd23d', 0.55);
+        sprite(ctx, 'gun', time * 9, x, gy + 5);
+      }
+      scenery.shadow(ctx, x + 3, y, 29, 5);
+      sprite(ctx, `rack_${look}`, 0, x, y, hit && Math.floor(time * 30) % 2 === 0);
+      const plate = look === 'row' ? 12 : look === 'rack' ? 14 : 12;
+      write(ctx, shortNumber(tank.hp), x, y - plate, hit ? '#ffffff' : '#b4ff3a');
+      const label = reward.kind === 'soldiers' ? `+${reward.count}` : 'GUN';
+      const half = label.length * 4 + 3;
+      const ly = y - tall - (look === 'bulk' ? 12 : 9);
+      this.box(x - half, ly - 2, half * 2, 11, INK);
+      this.box(x - half + 1, ly - 1, half * 2 - 2, 9, reward.kind === 'soldiers' ? '#2f6b1a' : '#8a4a12');
+      write(ctx, label, x, ly, reward.kind === 'soldiers' ? '#c8ff5a' : '#ffe06b');
+      if (!front || tank.hp >= tank.data.hp) return;
+      const fill = Math.max(0, Math.round((43 * tank.hp) / tank.data.hp));
+      this.box(x - 23, y + 6, 47, 6, INK);
+      this.box(x - 21, y + 8, 43, 2, '#5a1a3a');
+      this.box(x - 21, y + 8, fill, 2, '#ff4a5d');
+      this.box(x - 21, y + 7, fill, 1, '#ffb0a8');
+    });
+  }
+
+  private addBoss(sim: Sim): void {
+    const { boss } = sim;
+    const { ctx, time } = this;
+    if (boss) {
+      const name = bossSprite(boss.data);
+      const x = this.sx(boss.x);
+      const base = this.sy(boss.z);
+      let y = base;
+      let frame = time * (boss.state === 'walk' ? 11 : 7);
+      let sheet = name;
+      if (this.swing > 0.02) {
+        // Comes down hard, stays a moment, then steps back.
+        const reach = Math.max(0, this.swingTo - base - 20);
+        y += reach * Math.min(1, this.swing * 2);
+        sheet = `${name}_hit`;
+        frame = this.swing > 0.9 ? 4 : this.swing > 0.35 ? 5 : 7;
+      } else if (boss.state === 'windUp') {
+        const k = 1 - boss.timer / BOSS.windUp;
+        sheet = `${name}_hit`;
+        frame = Math.min(3, k * 6);
+        y -= Math.min(1, k * 2) * 8;
+      } else if (boss.state === 'walk') {
+        y -= Math.abs(Math.sin(time * 6)) * 3;
+        if (Math.random() < 0.2) this.puff(x + (Math.random() - 0.5) * 50, base, 0, SMOKE, 1, 16, 2.5);
+      }
+      const { w, h } = spriteSize(name);
+      const flash = boss.flash > 0 && Math.floor(time * 16) % 4 === 0;
+      if (boss.flash > 0 && Math.random() < 0.35) this.sparks(x + (Math.random() - 0.5) * w * 0.5, base - h * (0.15 + Math.random() * 0.35), 3);
+      this.bossShown = { name, x, y: base };
+      this.add(y, () => {
+        this.scenery.shadow(ctx, x + 4, y + 1, Math.round(w * 0.42), 9);
+        sprite(ctx, sheet, frame, x, y, flash);
+      });
+    }
+    const d = this.dying;
+    if (!d) return;
+    this.add(d.y, () => {
+      this.scenery.shadow(ctx, d.x + 4, d.y + 1, Math.round(spriteSize(d.name).w * 0.42), 9);
+      sprite(ctx, `${d.name}_hit`, 0, d.x + Math.sin(d.age * 70) * 3, d.y, Math.floor(d.age * 18) % 2 === 0);
+    });
+  }
+
+  /** The red circle that shows where a hit will land. */
+  private drawWarning(sim: Sim): void {
+    const { boss } = sim;
+    if (!boss || sim.over || boss.state !== 'windUp') return;
+    const { ctx } = this;
+    const k = 1 - boss.timer / BOSS.windUp;
+    const x = Math.round(this.sx(boss.targetX));
+    const y = Math.round(this.sy(FRONT_Z + 0.8));
+    const rx = Math.round(BOSS.hitRadius * this.wide);
+    const ry = Math.round(rx * 0.62);
+    for (let j = -ry; j <= ry; j++) {
+      const half = Math.round(rx * Math.sqrt(1 - (j / (ry + 0.5)) ** 2));
+      ctx.fillStyle = 'rgb(255 40 60 / .34)';
+      ctx.fillRect(x - half, y + j, half * 2, 1);
+      if (Math.abs(j) > ry * k) continue;
+      const inner = Math.round(rx * k * Math.sqrt(Math.max(0, 1 - (j / (ry * k + 0.5)) ** 2)));
+      ctx.fillStyle = 'rgb(255 40 60 / .5)';
+      ctx.fillRect(x - inner, y + j, inner * 2, 1);
+    }
+    const color = Math.floor(this.time * 12) % 2 ? '#ffffff' : '#ff4a5d';
+    this.oval(x, y, rx, ry, color);
+    this.oval(x, y, rx - 1, ry - 1, color);
+  }
+
+  private drawCrowd(sim: Sim, cheering: boolean): void {
+    const { ctx, scenery, time } = this;
+    this.order.length = 0;
+    for (const m of sim.over === 'won' ? [] : sim.monsters) {
+      const y = this.sy(m.z);
+      let x = this.sx(m.x);
+      if (m.type === 'toadstool') {
+        scenery.shadow(ctx, x + 3, y, 22, 6);
+        this.add(y, () => {
+          sprite(ctx, 'toad', time * 7 + m.id, x, y, m.flash > 0.03);
+          if (m.hp >= m.maxHp) return;
+          this.box(x - 15, y - 66, 31, 5, INK);
+          this.box(x - 14, y - 65, Math.round((29 * m.hp) / m.maxHp), 3, '#ff4a5d');
+        });
+        continue;
+      }
+      const runner = m.type === 'runner';
+      if (runner) {
+        // Runners weave, and leave a trail.
+        x += Math.sin(time * 6 + m.id) * 2.5;
+        const trail = ['#3df0c0', '#4fb0ff', '#4fe0a0'][m.tint % 3];
+        for (let i = 1; i < 4; i++) this.blob(x + Math.sin(time * 6 + m.id - i * 0.7) * 3, y - 12 - i * 6, 2 - i * 0.5, trail);
+      }
+      scenery.shadow(ctx, x + 2, y, 8, 3);
+      const hit = m.flash > 0.03;
+      if (m.flash > 0.075) this.sparks(x, y - 12, 2);
+      this.add(y, () => sprite(ctx, `${runner ? 'runner' : 'walker'}${m.tint % 3}`, time * (runner ? 15 : 9) + m.id * 3, x, y, hit));
+    }
+    for (const queue of sim.queues) queue.forEach((tank, i) => this.sy(tank.z) > -10 && this.addTank(tank, i === 0));
+    this.addBoss(sim);
+    for (const s of sim.soldiers) {
+      const [x, y] = [this.sx(s.x), this.sy(s.z)];
+      scenery.shadow(ctx, x + 2, y, 7, 3);
+      const moving = s.pace > 0.25;
+      if (s.joining) this.add(y, () => sprite(ctx, 'joiner', time * 16 + s.id, x, y - Math.abs(Math.sin(time * 14 + s.id)) * 3));
+      else if (cheering) this.add(y, () => sprite(ctx, 'captive', time * 9 + s.id, x, y - Math.max(0, Math.sin(time * 9 + s.id * 1.7)) * 7));
+      else this.add(y, () => sprite(ctx, 'soldier', moving ? time * 15 + s.id : 0, x, y + (Math.sin(time * 6 + s.id * 2.1) > 0.2 ? 1 : 0)));
+    }
+    this.order.sort((a, b) => a.y - b.y);
+    for (const o of this.order) o.draw();
+  }
+
+  private drawShots(sim: Sim): void {
+    const [tip, body, tail] = SHOTS[Math.min(3, sim.gunLevel)];
+    for (const b of sim.over ? [] : sim.bullets) {
+      const x = Math.round(this.sx(b.x)) + 3;
+      const y = Math.round(this.sy(b.z)) - 20;
+      // Shots from the back rows show up once they clear the front row.
+      if (b.z > FRONT_Z - 1) continue;
+      const long = y > this.h * 0.4 ? 8 : 6;
+      this.box(x - 1, y, 3, long, tail);
+      this.box(x - 1, y, 3, long - 3, body);
+      this.box(x, y - 1, 1, 4, tip);
+    }
+    const lit = this.muzzles.slice(-14);
+    for (const m of this.muzzles) {
+      this.box(m.x - 2, m.y, 5, 4, tip);
+      this.box(m.x - 1, m.y - 4, 3, 10, '#fff6a8');
+      this.box(m.x - 4, m.y + 1, 9, 2, body);
+    }
+    for (const m of lit) this.scenery.glow(this.ctx, m.x, m.y + 2, 11, body, 0.5);
+  }
+
+  private drawEffects(): void {
+    const { ctx, time } = this;
+    for (const r of this.rings) if (r.age > 0) this.oval(r.x, r.y, 8 + r.age * r.speed, (8 + r.age * r.speed) * 0.5, r.color);
+    for (const b of this.bits) {
+      if (b.age < 0) continue;
+      const k = b.age / b.life;
+      const y = b.y - b.up;
+      if (b.kind === 'coin') sprite(ctx, 'coin', time * 16 + b.vx, b.x, y + 5);
+      else if (b.kind === 'tank') sprite(ctx, 'tank', time * 18 + b.vx, b.x, y + 8);
+      else if (b.kind === 'spark') this.box(b.x, y, 1, k < 0.5 ? 2 : 1, b.colors[Math.min(3, Math.floor(k * 4))]);
+      else this.blob(b.x, y, b.size * (1 - k) + 0.3, b.colors[Math.min(b.colors.length - 1, Math.floor(k * b.colors.length))]);
+    }
+  }
+
+  private drawSprouts(): void {
+    const random = dice(23);
+    let side = 1;
+    for (let y = this.h - 24 - random() * 30; y > BAR + 24; y -= 34 + random() * 30) {
+      side = -side;
+      const kind = 'abcd'[Math.floor(random() * 4)];
+      sprite(this.ctx, `sprout_${kind}`, this.time * 5 + y, this.middle + side * (89 + random() * 5), y, false, side < 0);
+    }
+  }
+
+  draw(sim: Sim, events: GameEvent[], dt: number, cheering: boolean): void {
+    this.time += dt;
+    for (const e of events) this.play(e, sim);
+    this.moveEffects(dt);
+    const { ctx } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (this.shake > 0.02 && !this.calm) {
+      const far = this.shake * this.shake * 5;
+      ctx.translate(Math.round(Math.sin(this.time * 91) * far), Math.round(Math.cos(this.time * 77) * far));
+    }
+    this.drawRoad();
+    this.drawMarks();
+    this.drawWarning(sim);
+    this.drawCrowd(sim, cheering);
+    this.drawShots(sim);
+    this.drawSprouts();
+    this.drawEffects();
+    this.scenery.spores(ctx, this.w, this.h, this.time);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.scenery.fog(ctx, this.w, BAR - 4, this.time);
+    for (const w of this.words) {
+      if (w.age > w.life * 0.8 && Math.floor(w.age * 30) % 2) continue;
+      write(ctx, w.text, Math.max(24, Math.min(this.w - 24, w.x)), w.y, w.color, { font: w.font, line: INK });
+    }
+    if (this.flash > 0 && !this.calm) {
+      ctx.fillStyle = 'rgb(255 244 210 / .4)';
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
+  }
+
+  /** The title screen: the crew facing you at sunset, with the next level's boss behind them. */
+  drawHome(dt: number): void {
+    this.time += dt;
+    const { ctx, scenery, time: t, w, h } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const lying = w > h * 1.1;
+    const x = lying ? Math.round(w * 0.31) : this.middle;
+    const floor = lying ? h - 12 : h - 128;
+    scenery.dusk(ctx, w, h, x, floor, t);
+    // The logo goes behind the boss, so his crown pokes into it on short screens.
+    sprite(ctx, 'logo', 0, x, (lying ? Math.max(0, Math.min(18, (h - 300) / 2)) : Math.max(20, Math.min(46, (h - 400) * 0.6 + 20))) + Math.round(Math.sin(t * 1.6) * 1.4));
+    sprite(ctx, 'shroom_a', t * 5, x - 84, floor - 68);
+    sprite(ctx, 'shroom_b', t * 5 + 3, x + 84, floor - 68);
+    sprite(ctx, 'sprout_c', t * 5 + 1, x - 52, floor - 71);
+    sprite(ctx, 'sprout_d', t * 5 + 5, x + 54, floor - 71);
+    for (const [i, dx, dy] of [[0, -64, 62], [1, 66, 60], [2, -45, 57], [0, 47, 56], [1, -84, 56], [2, 88, 55]]) {
+      scenery.shadow(ctx, x + dx + 2, floor - dy, 8, 3);
+      sprite(ctx, `walker${i}`, t * 6 + dx, x + dx, floor - dy);
+    }
+    const boss = this.homeBoss === 'jelly' ? 'jelly_l' : 'king_l';
+    scenery.shadow(ctx, x + 3, floor - 48, 48, 9);
+    sprite(ctx, boss, t * 4, x, floor - 48);
+    for (const [i, dx, dy, flip] of [[0, -70, 16, 0], [1, 71, 16, 1], [2, -37, 9, 0], [3, 38, 9, 1], [4, 0, 0, 0]]) {
+      scenery.shadow(ctx, x + dx + 3, floor - dy, 14, 4);
+      sprite(ctx, 'hero', t * 5 + i * 3, x + dx, floor - dy, false, flip === 1);
+    }
+    scenery.spores(ctx, w, h, t, ['#ffe7c0', '#ffb0d8', '#b4ff6a']);
+  }
+}
