@@ -1,5 +1,5 @@
 // The rules of the game. Nothing in here draws anything, so bots can play it without a screen.
-import { BOSS, GUN, HUGGER, MONSTERS, PUFFBALL, ROAD, SHIELDS, SQUAD, SWAP, TANKS, TRICKS, type MonsterType } from './config.ts';
+import { BOSS, DIG, GUN, HUGGER, MONSTERS, PUFFBALL, QUAKE, ROAD, SHIELDS, SPIKES, SQUAD, SWAP, TANKS, TRICKS, type MonsterType } from './config.ts';
 import { LAYOUTS, swapLanes, type Barricade, type BossSpawn, type Lane, type Level, type Reward, type Wave, type World } from './levels.ts';
 import { STARTING_GEAR, valueAt, type Gear } from './upgrades.ts';
 
@@ -70,17 +70,25 @@ export interface Tank {
   data: Barricade;
 }
 
+/** slam: one big hit where the circle is. spikes: straight lines down the road. quake: every lane at once. */
+export type Move = 'slam' | 'spikes' | 'quake';
+
 export interface Boss {
   x: number;
   z: number;
   hp: number;
   maxHp: number;
   data: BossSpawn;
-  state: 'walk' | 'rest' | 'windUp';
+  state: 'walk' | 'rest' | 'windUp' | 'under';
   timer: number;
   /** Where the hit will land. Locked in when the wind-up starts. */
   targetX: number;
   flash: number;
+  /** What he is winding up for, and how many attacks he has done. */
+  move: Move;
+  attacks: number;
+  /** Where the spikes will fly. */
+  lines: number[];
   /** How many times he has used his trick, and seconds until he may again. */
   tricks: number;
   trickWait: number;
@@ -91,7 +99,7 @@ export interface Boss {
 /** Something a boss put on the road. He hardly takes damage until it is gone. */
 export interface Prop {
   id: number;
-  kind: 'mushroom' | 'bubble';
+  kind: 'mushroom' | 'bubble' | 'ice' | 'speaker' | 'battery';
   x: number;
   z: number;
   hp: number;
@@ -133,7 +141,13 @@ export type GameEvent =
   | { kind: 'tankHit'; x: number; left: number }
   | { kind: 'monsterHit'; x: number }
   | { kind: 'bossArrives'; final: boolean }
-  | { kind: 'windUp' }
+  | { kind: 'windUp'; move: Move }
+  | { kind: 'spikes' }
+  /** The speakers call one more runner. */
+  | { kind: 'beat' }
+  | { kind: 'quake'; x: number; z: number }
+  /** Sand Maw goes down, and comes back up. */
+  | { kind: 'dig'; x: number; z: number; down: boolean }
   | { kind: 'wave'; wave: number }
   /** left: seconds until the lanes swap. */
   | { kind: 'swapWarning'; left: number }
@@ -144,7 +158,7 @@ export type GameEvent =
   | { kind: 'bossDown'; x: number; z: number; final: boolean }
   /** A boss does his trick. */
   | { kind: 'trick'; prop: Prop['kind'] }
-  | { kind: 'propHit'; x: number; left: number }
+  | { kind: 'propHit'; prop: Prop['kind']; x: number; left: number }
   /** last: the boss takes full damage again. */
   | { kind: 'propBreak'; prop: Prop['kind']; x: number; z: number; hp: number; last: boolean }
   | { kind: 'heal'; x: number; z: number; hp: number }
@@ -214,6 +228,8 @@ export class Sim {
   boss: Boss | null = null;
   /** What he put on the road. */
   props: Prop[] = [];
+  /** Prickles' spikes in the air. */
+  spikes: { id: number; x: number; z: number; left: number }[] = [];
   events: GameEvent[] = [];
 
   private random: () => number;
@@ -227,6 +243,7 @@ export class Sim {
   private fireRate: number;
   private tanksAdded = 0;
   private bossesBeaten = 0;
+  private nextRunner = 0;
   private swaps: number[];
 
   constructor(level: Level, seed = 1, gear: Gear = STARTING_GEAR) {
@@ -248,6 +265,16 @@ export class Sim {
     for (const b of level.barricades) this.addTank(b);
     // A few monsters are already on the bridge, so there is something to shoot straight away.
     for (const z of [-15, -21, -27]) this.addMonster('walker', level.waves[0]?.hp ?? 1, z);
+  }
+
+  /** How fast zombies move. DJ Spore's speakers turn it up. */
+  get tempo(): number {
+    return this.props.some((p) => p.kind === 'speaker') ? TRICKS.speaker.tempo : 1;
+  }
+
+  /** Something is up that soaks up nearly all damage to the boss. Ice only stops what hits it. */
+  get guarded(): boolean {
+    return this.props.some((p) => p.kind !== 'ice');
   }
 
   get damage(): number {
@@ -277,6 +304,7 @@ export class Sim {
     this.moveTanks(dt);
     this.moveMonsters(dt);
     this.moveBoss(dt);
+    this.moveSpikes(dt);
     this.moveProps(dt);
     if (this.soldiers.length === 0) this.end(false);
   }
@@ -363,6 +391,9 @@ export class Sim {
         timer: 0,
         targetX: 0,
         flash: 0,
+        move: 'slam',
+        attacks: 0,
+        lines: [],
         tricks: 0,
         trickWait: 0,
         cast: 0,
@@ -490,7 +521,7 @@ export class Sim {
       };
       for (const m of this.monsters) consider(m.x, m.z, MONSTERS[m.type].radius);
       for (const p of this.props) consider(p.x, p.z, TRICKS[p.kind].radius);
-      if (this.boss) consider(this.boss.x, this.boss.z, 1.6 * this.boss.data.scale);
+      if (this.boss && this.boss.state !== 'under') consider(this.boss.x, this.boss.z, 1.6 * this.boss.data.scale);
 
       const limit = GUN.bulletSpeed * 0.35;
       vx = Math.min(limit, Math.max(-limit, vx));
@@ -521,17 +552,19 @@ export class Sim {
       }
       const prop = this.props.find((p) => {
         const r = TRICKS[p.kind].radius;
+        // Ice behind her stops nothing.
+        if (p.kind === 'ice' && this.boss && p.z < this.boss.z) return false;
         return p.z > hitZ && p.z - r < fromZ && p.z + r > b.z && Math.abs(p.x - b.x) < r;
       });
       if (prop) {
-        this.hurtProp(prop, this.damage);
+        this.hurtProp(prop, prop.kind === 'ice' ? 1 : this.damage);
         return false;
       }
       const boss = this.boss;
-      if (boss && boss.z > hitZ) {
+      if (boss && boss.state !== 'under' && boss.z > hitZ) {
         const r = 1.6 * boss.data.scale;
         if (boss.z - r < fromZ && boss.z + r > b.z && Math.abs(boss.x - b.x) < r) {
-          this.hurtBoss(this.damage * (this.props.length ? TRICKS.guard : 1));
+          this.hurtBoss(this.damage * (this.guarded ? TRICKS.guard : 1));
           return false;
         }
       }
@@ -617,8 +650,8 @@ export class Sim {
 
   // ------------------------------------------------------------ boss tricks
 
-  private addProp(kind: Prop['kind'], from: Prop['from'], to: Prop['to']): void {
-    const hp = this.boss!.maxHp * TRICKS[kind].hp;
+  private addProp(kind: Prop['kind'], from: Prop['from'], to: Prop['to'], hits = 0): void {
+    const hp = kind === 'ice' ? hits : this.boss!.maxHp * TRICKS[kind].hp;
     this.props.push({ id: this.nextId++, kind, ...from, from, to, hp, maxHp: hp, flash: 0, age: 0 });
   }
   private hurtProp(p: Prop, damage: number): void {
@@ -626,13 +659,13 @@ export class Sim {
     p.hp -= damage;
     p.flash = 0.08;
     if (p.hp > 0) {
-      this.events.push({ kind: 'propHit', x: p.x, left: p.hp / p.maxHp });
+      this.events.push({ kind: 'propHit', prop: p.kind, x: p.x, left: p.hp / p.maxHp });
       return;
     }
     this.props = this.props.filter((o) => o !== p);
     this.clearProp(p, !this.props.length);
     // It was a part of him.
-    this.hurtBoss(p.maxHp);
+    if (p.kind !== 'ice') this.hurtBoss(p.maxHp);
   }
   private clearProp(p: Prop, last: boolean): void {
     this.events.push({ kind: 'propBreak', prop: p.kind, x: p.x, z: p.z, hp: p.maxHp, last });
@@ -652,7 +685,16 @@ export class Sim {
       const before = p.age;
       p.age += dt;
       p.flash = Math.max(0, p.flash - dt);
-      if (p.kind === 'bubble') {
+      if (p.kind === 'ice') {
+        // `from.x` is where on the circle it started.
+        const { wide, deep, turn } = TRICKS.ice;
+        const a = p.from.x + p.age * turn;
+        const out = Math.min(1, p.age / 0.5);
+        if (this.boss) {
+          p.x = this.boss.x + Math.cos(a) * wide * out;
+          p.z = this.boss.z + Math.sin(a) * deep * out;
+        }
+      } else if (p.kind === 'bubble') {
         const k = Math.min(1, p.age / TRICKS.bubble.fly);
         p.x = p.from.x + (p.to.x - p.from.x) * k * (2 - k);
         p.z = p.from.z + (p.to.z - p.from.z) * k * (2 - k);
@@ -660,7 +702,7 @@ export class Sim {
         // Too late for this one.
         p.hp = 0;
         this.events.push({ kind: 'lost', x: p.x, z: p.z });
-      } else if (this.boss && p.age > TRICKS.mushroom.grow) {
+      } else if (p.kind === 'mushroom' && this.boss && p.age > TRICKS.mushroom.grow) {
         const { boss } = this;
         boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * TRICKS.mushroom.heal * dt);
         if (Math.floor(before * 2) !== Math.floor(p.age * 2)) this.events.push({ kind: 'heal', x: p.x, z: p.z, hp: boss.maxHp * TRICKS.mushroom.heal * 0.5 });
@@ -669,25 +711,47 @@ export class Sim {
     this.props = this.props.filter((p) => p.hp > 0);
     const { boss } = this;
     if (!boss) return;
+    if (this.tempo > 1) {
+      this.nextRunner -= dt;
+      if (this.nextRunner <= 0) {
+        this.nextRunner = TRICKS.speaker.runner;
+        this.addMonster('runner', boss.data.crew ?? 1);
+        this.events.push({ kind: 'beat' });
+      }
+    }
     boss.cast = Math.max(0, boss.cast - dt);
     if (this.props.length || boss.data.simple) return;
+    if (boss.data.who === 'worm') return;
     boss.trickWait -= dt;
     // One thing at a time: not while he swings.
     if (boss.state === 'windUp' || boss.trickWait > 0) return;
-    if (boss.data.who === 'king') this.callMushrooms(boss);
+    if (boss.data.who === 'king') this.setUp(boss, 'mushroom');
+    if (boss.data.who === 'dj') this.setUp(boss, 'speaker');
+    if (boss.data.who === 'mecha') this.setUp(boss, 'battery');
     if (boss.data.who === 'jelly') this.blowBubbles(boss);
+    if (boss.data.who === 'queen') this.raiseIce(boss);
     if (!this.props.length) return;
     boss.tricks++;
     boss.cast = 0.7;
     this.events.push({ kind: 'trick', prop: this.props[0].kind });
   }
 
-  private callMushrooms(boss: Boss): void {
-    const { calls, near, z } = TRICKS.mushroom;
+  /** Puts two or three things across the road that guard him. */
+  private setUp(boss: Boss, kind: 'mushroom' | 'speaker' | 'battery'): void {
+    const { calls, near, z } = TRICKS[kind];
     const big = boss.data.final || boss.data.scale >= 1;
     if (boss.tricks >= (big ? calls.length : 1)) return;
     if (boss.hp > boss.maxHp * calls[boss.tricks] && (boss.tricks > 0 || boss.z < near)) return;
-    for (const x of this.spread(big ? 3 : 2)) this.addProp('mushroom', { x, z }, { x, z });
+    for (const x of this.spread(big ? 3 : 2)) this.addProp(kind, { x, z }, { x, z });
+  }
+
+  private raiseIce(boss: Boss): void {
+    const { count, seconds, least, times, every, near, hurt } = TRICKS.ice;
+    if (boss.tricks >= times || (boss.z < near && boss.hp > boss.maxHp * hurt)) return;
+    boss.trickWait = every;
+    const hits = Math.max(least, Math.round(this.soldiers.length * this.fireRate * seconds));
+    const spot = { x: boss.x, z: boss.z };
+    for (let i = 0; i < count; i++) this.addProp('ice', { x: (i / count) * Math.PI * 2, z: 0 }, spot, hits);
   }
 
   private blowBubbles(boss: Boss): void {
@@ -779,6 +843,7 @@ export class Sim {
   }
 
   private moveMonsters(dt: number): void {
+    const { tempo } = this;
     for (const m of this.monsters) {
       if (m.hp <= 0) continue;
       const base = MONSTERS[m.type];
@@ -787,7 +852,7 @@ export class Sim {
       m.shieldFlash = Math.max(0, m.shieldFlash - dt);
       if (m.hop) {
         // Jumps sideways without slowing down.
-        m.z += base.speed * dt;
+        m.z += base.speed * tempo * dt;
         m.hop.wait -= dt;
         if (m.hop.wait > 0) continue;
         m.hop.done = Math.min(1, m.hop.done + dt / SWAP.hop);
@@ -823,8 +888,8 @@ export class Sim {
       const dx = goalX - m.x;
       const dz = goalZ - m.z;
       const d = Math.hypot(dx, dz) || 1;
-      m.x += (dx / d) * base.speed * dt;
-      m.z += (dz / d) * base.speed * dt;
+      m.x += (dx / d) * base.speed * tempo * dt;
+      m.z += (dz / d) * base.speed * tempo * dt;
       if (!open) {
         const [left, right] = this.laneLimits(m.lane, base.radius);
         m.x = Math.min(right, Math.max(left, m.x));
@@ -901,6 +966,7 @@ export class Sim {
     if (!boss) return;
     boss.flash = Math.max(0, boss.flash - dt);
     boss.timer -= dt;
+    if (this.dig(boss, dt)) return;
     if (boss.state === 'walk') {
       boss.z += BOSS.walkSpeed * dt;
       if (boss.z >= BOSS.stopZ) {
@@ -919,12 +985,29 @@ export class Sim {
       if (boss.timer <= 0) {
         boss.state = 'windUp';
         boss.timer = BOSS.windUp;
-        this.events.push({ kind: 'windUp' });
         boss.targetX = boss.x;
+        boss.move = this.pickMove(boss);
+        this.events.push({ kind: 'windUp', move: boss.move });
       }
       return;
     }
     if (boss.timer > 0) return;
+    boss.attacks++;
+    boss.state = 'rest';
+    const batteries = this.props.filter((p) => p.kind === 'battery').length;
+    boss.timer = BOSS.rest / (boss.data.fury ?? 1) / (1 + batteries * TRICKS.battery.speed);
+    if (boss.move === 'spikes') {
+      for (const x of boss.lines) this.spikes.push({ id: this.nextId++, x, z: boss.z, left: SPIKES.most });
+      this.events.push({ kind: 'spikes' });
+      return;
+    }
+    if (boss.move === 'quake') {
+      const here = this.soldiers.length;
+      const count = Math.min(QUAKE.most, here - 1, Math.max(1, Math.round(here * QUAKE.share)));
+      for (let i = 0; i < count; i++) this.removeSoldier(Math.floor(this.random() * this.soldiers.length));
+      this.events.push({ kind: 'quake', x: boss.x, z: boss.z });
+      return;
+    }
     const hitZ = SQUAD.frontZ + 0.8;
     const near = this.soldiers
       .map((s, i) => ({ i, d: Math.hypot(s.x - boss.targetX, (s.z - hitZ) * 0.7) }))
@@ -935,7 +1018,65 @@ export class Sim {
       .sort((a, b) => b - a);
     for (const i of near) this.removeSoldier(i);
     this.events.push({ kind: 'bossHit', x: boss.targetX, z: hitZ, lost: near.length });
-    boss.state = 'rest';
-    boss.timer = BOSS.rest / (boss.data.fury ?? 1);
+  }
+
+  /** Sand Maw's trick. True while he is under the road. */
+  private dig(boss: Boss, dt: number): boolean {
+    if (boss.data.who !== 'worm' || boss.data.simple) return false;
+    if (boss.state !== 'under') {
+      boss.trickWait -= dt;
+      if (boss.state === 'windUp' || boss.trickWait > 0 || boss.tricks >= DIG.heals.length || boss.hp > boss.maxHp * DIG.hurt) return false;
+      boss.state = 'under';
+      boss.timer = DIG.time;
+      boss.tricks++;
+      this.events.push({ kind: 'dig', x: boss.x, z: boss.z, down: true });
+      return true;
+    }
+    const before = boss.timer + dt;
+    const heal = (boss.maxHp * DIG.heals[boss.tricks - 1]) / DIG.time;
+    boss.hp = Math.min(boss.maxHp, boss.hp + heal * dt);
+    if (Math.floor(before * 2) !== Math.floor(boss.timer * 2)) this.events.push({ kind: 'heal', x: boss.x, z: boss.z, hp: heal * 0.5 });
+    // Keeps coming if he was still on his way, and follows the squad if not.
+    if (boss.z < BOSS.stopZ) boss.z = Math.min(BOSS.stopZ, boss.z + DIG.speed * dt);
+    else {
+      const limit = this.halfWidth - 1.4;
+      const step = BOSS.followSpeed * 2 * dt;
+      boss.x += Math.min(step, Math.max(-step, Math.min(limit, Math.max(-limit, this.squadX)) - boss.x));
+    }
+    if (boss.timer > 0) return true;
+    boss.trickWait = DIG.every;
+    boss.state = boss.z < BOSS.stopZ ? 'walk' : 'rest';
+    boss.timer = FIRST_SWING_WAIT;
+    this.events.push({ kind: 'dig', x: boss.x, z: boss.z, down: false });
+    return true;
+  }
+
+  private pickMove(boss: Boss): Move {
+    if (boss.data.simple) return 'slam';
+    if (boss.data.who === 'cactus' && boss.attacks % 3 < 2) {
+      const count = boss.data.final || boss.data.scale >= 1 ? 3 : 2;
+      boss.lines = Array.from({ length: count }, (_, i) => boss.x + (i - (count - 1) / 2) * SPIKES.gap).filter((x) => Math.abs(x) < this.halfWidth);
+      return 'spikes';
+    }
+    if (boss.data.who === 'yeti' && boss.attacks % 3 === 0) return 'quake';
+    return 'slam';
+  }
+
+  private moveSpikes(dt: number): void {
+    for (const s of this.spikes) {
+      const from = s.z;
+      s.z += SPIKES.speed * dt;
+      // Front to back, until it has taken enough.
+      const inWay = this.soldiers
+        .map((o, i) => ({ i, z: o.z, hit: !o.joining && Math.abs(o.x - s.x) < SPIKES.half && o.z > from - 0.3 && o.z <= s.z }))
+        .filter((o) => o.hit)
+        .sort((a, b) => a.z - b.z)
+        .slice(0, s.left)
+        .map((o) => o.i)
+        .sort((a, b) => b - a);
+      for (const i of inWay) this.removeSoldier(i);
+      s.left -= inWay.length;
+    }
+    this.spikes = this.spikes.filter((s) => s.left > 0 && s.z < 14);
   }
 }

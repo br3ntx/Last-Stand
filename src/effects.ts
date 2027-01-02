@@ -243,6 +243,38 @@ const RECIPES = {
     { wave: 'sine', from: 2700 * vary(0.1), length: 0.12, volume: 0.16, at: 0.03 },
     { wave: 'sine', from: 260, to: 90, length: 0.12, volume: 0.6 },
   ], 1.3)],
+  spikes: [2, () => render([
+    ...[0, 0.05, 0.1].map((at, i): Layer => ({ wave: 'noise', type: 'band', from: 4200 - i * 500, to: 900, at, length: 0.16, volume: 0.6, focus: 2 })),
+    { wave: 'pulse', duty: 0.25, from: 1300 * vary(0.05), to: 260, length: 0.14, volume: 0.25 },
+    { wave: 'sine', from: 240, to: 70, length: 0.16, volume: 0.7 },
+  ], 1.3)],
+  dig: [1, () => render([
+    { wave: 'noise', type: 'low', from: 1600, to: 180, length: 0.9, volume: 1, crunch: 5, growl: [23, 0.7] },
+    { wave: 'sine', from: 95, to: 38, length: 0.9, volume: 0.9, wobble: [11, 0.1] },
+    { wave: 'noise', type: 'band', from: 2400, to: 700, length: 0.7, volume: 0.3, crunch: 3 },
+  ], 1.4)],
+  quake: [1, () => render([
+    { wave: 'sine', from: 120, to: 24, length: 1.3, volume: 1.2, hold: 0.2 },
+    { wave: 'noise', type: 'low', from: 1900, to: 70, length: 1.4, volume: 1.1, crunch: 5, growl: [17, 0.6] },
+    { wave: 'noise', type: 'band', from: 3200, to: 900, at: 0.15, length: 0.8, volume: 0.35, crunch: 4, growl: [29, 0.9] },
+  ], 1.8)],
+  freeze: [1, () => render([
+    ...[1480, 1976, 2637, 2960].map((from, i): Layer => ({ wave: 'sine', from, at: i * 0.06, length: 0.5, volume: 0.2, ring: [2.76, 0.4] })),
+    { wave: 'noise', type: 'high', from: 5200, to: 2600, length: 0.6, volume: 0.25, attack: 0.1, hold: 0.2 },
+  ])],
+  beat: [1, () => render([
+    { wave: 'sine', from: 150, to: 42, length: 0.22, volume: 1 },
+    { wave: 'noise', type: 'high', from: 6000, at: 0.16, length: 0.06, volume: 0.3 },
+  ], 1.3)],
+  speakers: [1, () => render([
+    ...[0, 0.12, 0.24].map((at): Layer => ({ wave: 'sine', from: 170, to: 45, at, length: 0.16, volume: 1 })),
+    { wave: 'saw', from: 110, to: 440, at: 0.3, length: 0.35, volume: 0.25, hold: 0.5, growl: [18, 0.8] },
+  ], 1.4)],
+  powerUp: [1, () => render([
+    { wave: 'saw', from: 90, to: 900, length: 0.6, volume: 0.22, hold: 0.6, wobble: [30, 0.06] },
+    { wave: 'noise', type: 'high', from: 3800, length: 0.55, volume: 0.35, crunch: 3, growl: [41, 1] },
+    { wave: 'pulse', duty: 0.25, from: 1175, at: 0.5, length: 0.2, volume: 0.25 },
+  ], 1.3)],
   sprout: [1, () => render([
     // Three pops out of the ground, each higher.
     ...[0, 0.1, 0.2].flatMap((at, i): Layer[] => [

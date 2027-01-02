@@ -6,7 +6,7 @@ import { bossModel, type BossModel } from './bosses.ts';
 import { BOSS_NAMES, LAYOUTS, type BossId, type Lane, type Level, type World } from './levels.ts';
 import * as models from './models.ts';
 import * as mobs from './mobs.ts';
-import { healer } from './props.ts';
+import { battery, healer, iceBlock, speaker } from './props.ts';
 import type { GameEvent, Sim, Tank } from './sim.ts';
 import { isSimple, reflections, setSky, simplify, surfaceMaterial } from './surface.ts';
 import { THEMES, worldModel } from './worlds.ts';
@@ -280,6 +280,8 @@ class BossView {
     this.swing = Math.max(0, this.swing - dt * 2.6);
     const walking = boss.state === 'walk';
     const step = sim.time * (walking ? 7 : 3);
+    // Gone under the road.
+    this.group.visible = boss.state !== 'under';
     this.group.position.set(boss.x, Math.abs(Math.sin(step)) * (walking ? 0.25 : 0.06), boss.z);
     this.group.rotation.z = Math.sin(step) * (walking ? 0.07 : 0.025);
     // Resting: weapon up. Wind-up: pulled right back. Hit: slammed down in front.
@@ -320,7 +322,8 @@ export class Renderer {
   private huggers: Crowd;
   /** Plain ice here, and without the number. Only the pixel version has one for each world. */
   private shields: Crowd;
-  private healers: Crowd;
+  /** Everything a boss can put on the road, except bubbles. */
+  private things: Record<'mushroom' | 'ice' | 'speaker' | 'battery', Crowd>;
   private bullets: Bits;
   private puffs: Bits;
   private glows: Bits;
@@ -393,7 +396,7 @@ export class Renderer {
     this.puffballs = new Crowd(scene, mobs.puffball('bridge'), 30);
     this.huggers = new Crowd(scene, mobs.hugger('bridge'), 20);
     this.shields = new Crowd(scene, mobs.shield('snow'), 260);
-    this.healers = new Crowd(scene, healer(), 8);
+    this.things = { mushroom: new Crowd(scene, healer(), 8), ice: new Crowd(scene, iceBlock(), 8), speaker: new Crowd(scene, speaker(), 8), battery: new Crowd(scene, battery(), 8) };
 
     const drop = new THREE.SphereGeometry(1, 8, 6);
     const bright = new THREE.MeshBasicMaterial({ toneMapped: false });
@@ -576,8 +579,21 @@ export class Renderer {
           this.stage = 'swapped';
         }
         break;
+      case 'dig':
+        this.shake = Math.max(this.shake, 0.6);
+        for (let i = 0; i < 26; i++) this.emit('puff', event.x, 0.4, event.z, 0.6, 0.6, color.set(i % 2 ? '#efb26a' : '#a85c36').clone(), 8, 5, -9);
+        break;
+      case 'quake':
+        this.boss?.hit();
+        this.shake = 1.4;
+        for (let i = 0; i < 40; i++) this.emit('puff', (Math.random() - 0.5) * sim.halfWidth * 2, 0.3, event.z + Math.random() * 9, 0.5, 0.6, WHITE, 3, 5, -9);
+        break;
+      case 'spikes':
+        // Only the pixel version draws the warning lines.
+        for (const s of sim.spikes) for (let i = 0; i < 4; i++) this.emit('glow', s.x, 1.2, s.z + i * 0.8, 0.35, 0.35, LIME, 0.5, 0, 0);
+        break;
       case 'propBreak':
-        for (let i = 0; i < 14; i++) this.emit('puff', event.x, 1.2, event.z, 0.4, 0.5, color.set(event.prop === 'bubble' ? '#7fd8ff' : '#7ae83a').clone(), 6, 4, -6);
+        for (let i = 0; i < 14; i++) this.emit('puff', event.x, 1.2, event.z, 0.4, 0.5, color.set({ mushroom: '#7ae83a', bubble: '#7fd8ff', ice: '#7fd8ff', speaker: '#ff5fb8', battery: '#ffe04a' }[event.prop]).clone(), 6, 4, -6);
         break;
       case 'puffballBlast':
         this.shake = Math.max(this.shake, 0.5);
@@ -648,7 +664,7 @@ export class Renderer {
     }
     this.walkers.end();
     this.runners.end();
-    for (const empty of [this.soldiers, this.toadstools, this.puffballs, this.huggers, this.shields, this.healers, this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
+    for (const empty of [this.soldiers, this.toadstools, this.puffballs, this.huggers, this.shields, ...Object.values(this.things), this.bullets, this.puffs, this.glows, this.coins, this.looseTanks]) {
       empty.begin();
       empty.end();
     }
@@ -722,9 +738,9 @@ export class Renderer {
       if (m.shield > 0) this.shields.put(m.x, big, m.z + big * 0.95, 0, 0, big, 0, 0, m.shieldFlash > 0 ? 0.6 : 0, WHITE);
     }
     for (const c of [...Object.values(crowds), this.shields]) c.end();
-    this.healers.begin();
-    for (const p of sim.props) if (p.kind === 'mushroom') this.healers.put(p.x, 0, p.z, 0, Math.sin(t * 5 + p.id) * 0.06, Math.min(1, p.age / 0.45), 0, 0, p.flash > 0 ? 0.5 : 0, WHITE);
-    this.healers.end();
+    for (const c of Object.values(this.things)) c.begin();
+    for (const p of sim.props) if (p.kind !== 'bubble') this.things[p.kind].put(p.x, 0, p.z, 0, Math.sin(t * 5 + p.id) * 0.05, Math.min(1, p.age / 0.45), 0, 0, p.flash > 0 ? 0.5 : 0, WHITE);
+    for (const c of Object.values(this.things)) c.end();
   }
 
   private drawRacks(sim: Sim, dt: number): void {

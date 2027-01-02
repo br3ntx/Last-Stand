@@ -78,6 +78,8 @@ export interface BossSpawn {
   hp: number;
   scale: number;
   final?: boolean;
+  /** Multiplies the HP of zombies he calls himself. */
+  crew?: number;
   /** Only walks and swings. Level 1 has it, so the first fight stays easy to read. */
   simple?: boolean;
   /** 1 is normal. Higher means less time between his swings. */
@@ -267,13 +269,13 @@ export function makeLevel(id: number): Level {
   const first = BOSS_ORDER[world * 2];
   const second = BOSS_ORDER[world * 2 + 1];
   const late = (id - 1) % LEVELS_PER_WORLD >= LEVELS_PER_WORLD - 2;
-  const bosses = LEVEL_1.bosses.map((b): BossSpawn => ({ ...b, simple: false, who: b.final && late ? second : first, hp: b.hp * power, fury: 1 + Math.min(0.35, id * 0.018) }));
+  const bosses = LEVEL_1.bosses.map((b): BossSpawn => ({ ...b, simple: false, who: b.final && late ? second : first, hp: b.hp * power, crew: (b.final ? 2.8 : 1.6) * power, fury: 1 + Math.min(0.35, id * 0.018) }));
   const final = bosses[bosses.length - 1];
   if (last) {
     final.scale = 1.42;
     final.hp *= 1.2;
   }
-  if (twist === 'bosses') bosses.splice(1, 0, { who: first, at: 54, hp: 1300 * power, scale: 0.85, fury: 1 });
+  if (twist === 'bosses') bosses.splice(1, 0, { who: first, crew: 2.4 * power, at: 54, hp: 1300 * power, scale: 0.85, fury: 1 });
 
   return {
     id,
@@ -317,7 +319,7 @@ export function makeEndless(): Level {
         if (n >= 3) waves.push({ from: 2, to: 11, type: 'puffball', count: Math.min(4, 1 + Math.floor(n / 6)), hp });
         if (n >= 4) waves.push({ from: 3, to: 10, type: 'hugger', count: Math.min(3, 1 + Math.floor(n / 12)), hp });
         const who = BOSS_ORDER[(n / 5 - 1) % BOSS_ORDER.length] ?? 'king';
-        const boss = { who, at: 0, hp: 620 * hp, scale: Math.min(1.35, 0.7 + n * 0.04), fury: 1 + Math.min(0.5, n * 0.02) };
+        const boss = { who, crew: hp, at: 0, hp: 620 * hp, scale: Math.min(1.35, 0.7 + n * 0.04), fury: 1 + Math.min(0.5, n * 0.02) };
         return { length: 12.5, waves, boss: n % 5 === 0 ? boss : undefined };
       },
       barricade: (n) => {

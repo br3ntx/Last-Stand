@@ -16,15 +16,17 @@ function think(bot: Bot, sim: Sim, random: () => number): number {
   const lane = (kind: string) => middle(sim.lanes.find((l) => l.kind === kind)!);
   if (bot.only) return lane(bot.only);
   const boss = sim.boss;
-  if (boss && boss.state !== 'walk') {
-    if (boss.state === 'windUp') {
+  // Nobody to shoot at while he is under the road.
+  if (boss && boss.state !== 'walk' && boss.state !== 'under') {
+    if (boss.state === 'windUp' && boss.move !== 'quake') {
       if (random() > bot.dodge) return sim.targetX;
+      // Spikes leave gaps, but the far side is just as safe.
       return boss.targetX > 0 ? -sim.halfWidth : sim.halfWidth;
     }
-    if (!sim.props.length) return boss.x;
+    if (!sim.guarded) return boss.x;
   }
   // Break what he put on the road first, closest one first.
-  const thing = [...sim.props].sort((a, b) => Math.abs(a.x - sim.squadX) - Math.abs(b.x - sim.squadX))[0];
+  const thing = sim.props.filter((p) => p.kind !== 'ice').sort((a, b) => Math.abs(a.x - sim.squadX) - Math.abs(b.x - sim.squadX))[0];
   let near = -Infinity;
   let x = lane('horde');
   for (const m of sim.monsters) {
@@ -38,7 +40,7 @@ function think(bot: Bot, sim: Sim, random: () => number): number {
   }
   if (thing && near <= bot.line) return thing.x;
   const fronts = sim.queues.flatMap((q) => q.slice(0, 1));
-  if (near <= bot.line && boss && boss.z > -22) return boss.x;
+  if (near <= bot.line && boss && boss.state !== 'under' && boss.z > -22) return boss.x;
   if (near > bot.line || fronts.length === 0) return x;
   // With two tank lanes, take the one with fewer HP left.
   return fronts.sort((a, b) => a.hp - b.hp)[0].x;

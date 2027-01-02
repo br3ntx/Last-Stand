@@ -24,6 +24,13 @@ const MIX: Partial<Record<EffectName, [volume: number, gap: number]>> = {
   hugger: [0.6, 0.08],
   shieldHit: [0.26, 0.06],
   shieldBreak: [0.45, 0.06],
+  spikes: [0.7, 0.1],
+  dig: [0.7, 0.1],
+  quake: [0.85, 0.1],
+  freeze: [0.6, 0.1],
+  beat: [0.45, 0.2],
+  speakers: [0.65, 0.1],
+  powerUp: [0.55, 0.1],
   sprout: [0.6, 0.1],
   heal: [0.3, 0.4],
   squash: [0.6, 0.08],
@@ -201,17 +208,31 @@ export class Sound {
           this.hit('puffball', { side: side(e.x), pitch: loose(1.5) });
           music?.duck(0.2, 0.15);
           break;
+        case 'spikes':
+          this.hit('spikes', { side: side(sim.boss?.x ?? 0) });
+          break;
+        case 'dig':
+          this.hit('dig', { side: side(e.x), pitch: e.down ? 0 : 5 });
+          break;
+        case 'quake':
+          this.hit('quake');
+          music?.duck(0.6, 0.5);
+          break;
+        case 'beat':
+          this.hit('beat');
+          break;
         case 'trick':
-          this.hit(e.prop === 'bubble' ? 'bubbles' : 'sprout', { side: side(sim.boss?.x ?? 0) });
+          this.hit(({ bubble: 'bubbles', ice: 'freeze', mushroom: 'sprout', speaker: 'speakers', battery: 'powerUp' } as const)[e.prop], { side: side(sim.boss?.x ?? 0) });
           break;
         case 'heal':
           this.hit('heal', { side: side(e.x), pitch: shortest(music?.major ?? 0) });
           break;
         case 'propHit':
-          this.hit('hit', { side: side(e.x), pitch: 4 + (1 - e.left) * 7 });
+          if (e.prop === 'ice') this.hit('shieldHit', { side: side(e.x), pitch: 3 + loose(0.5) });
+          else this.hit('hit', { side: side(e.x), pitch: 4 + (1 - e.left) * 7 });
           break;
         case 'propBreak':
-          this.hit(e.prop === 'bubble' ? 'pop' : 'squash', { side: side(e.x), pitch: loose(1) });
+          this.hit(e.prop === 'bubble' ? 'pop' : e.prop === 'mushroom' ? 'squash' : e.prop === 'ice' ? 'shieldBreak' : 'burst', { side: side(e.x), pitch: loose(1) });
           break;
         case 'swapWarning':
           // Higher each second.

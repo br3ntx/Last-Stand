@@ -49,15 +49,15 @@ Heu approved this plan and the mockups. One step at a time, and he plays each on
 
 1. [x] Shields, Puffball, Tank hugger, outfits
 2. [x] Lanes that swap (Jan 2, 2027)
-3. [ ] New fights for the eight bosses, one world at a time. Big Bridge is done. "Almost no damage" means 10%
+3. [x] New fights for the eight bosses (Jan 2, 2027). "Almost no damage" means 10%. Heu has not said how the fights feel yet
    - [x] King Cap: mushrooms heal him until you break them. Almost no damage while they stand. He calls 2 on his first visit and 3, twice, as the finale
    - [x] Captain Jelly: bubbles trap soldiers, pop them to get the soldiers back. Almost no damage while they float. Up to 3 at a time. After 10 seconds a bubble drifts off and that soldier is lost
-   - Prickles: shoots about 3 spikes, with warning lines, that take up to 2 soldiers each. Every third attack is a smack
-   - Sand Maw: normal attacks, but digs in from time to time and heals, a little less each time
-   - Big Frost: slams, plus an earthquake on all lanes that you cannot dodge (about 10% of the squad, 5 at most, never the last soldier)
-   - Frost Queen: ice circles her and works as shields with numbers
-   - DJ Spore: speakers speed up the zombies and call runners. Almost no damage while they play
-   - Mecha Cap: batteries make him attack faster, and each broken one slows him down. Almost no damage until they are gone
+   - [x] Prickles: shoots about 3 spikes, with warning lines, that take up to 2 soldiers each. Every third attack is a smack. 2 spikes on his first visit
+   - [x] Sand Maw: normal attacks, but digs in from time to time and heals, a little less each time. First at 75% HP, 4 times at most. Nothing hits him under the road
+   - [x] Big Frost: slams, plus an earthquake on all lanes that you cannot dodge (about 10% of the squad, 5 at most, never the last soldier). It is his first attack, then every third one, or strong squads would never see it
+   - [x] Frost Queen: ice circles her and works as shields with numbers. 4 blocks, 3 times at most. The numbers fit the squad: 0.8 seconds of its fire each. Ice does not guard her, it only stops the bullets that hit it
+   - [x] DJ Spore: speakers speed up the zombies and call runners. Almost no damage while they play. Zombies move 1.25 times as fast, and a runner comes every 2 seconds
+   - [x] Mecha Cap: batteries make him attack faster, and each broken one slows him down. Almost no damage until they are gone. Each battery makes his rest between swings shorter
 4. [ ] Mosskeep, a medieval world for levels 21 to 25 (working name). Shields there have a mushroom on them
    - Sir Truffle, a mushroom knight who calls shielded knights in front of him
    - Porta and Bella, twin towers overgrown with mushrooms, on the left and right with the tanks in the middle. They take turns, and when one falls the other speeds up. Finale of levels 24 and 25 only. `boss` in `src/sim.ts` is a single boss today, so this needs room for two
@@ -86,11 +86,11 @@ Heu approved this plan and the mockups. One step at a time, and he plays each on
 - The gear icon (`icon-gear.png`) was drawn by hand, `make.py` does not make it. The 3D version has the new sounds and mute, but no settings screen.
 - `art/make.py` cannot be saved to the folder by Claude, because the computer protects that file. Send it in the chat instead.
 - Levels 2 to 20 are twists on level 1. `PLAN` in `src/levels.ts` picks each one's lanes and twist. `TUNING` sets how fast things get harder.
-- After changing numbers, run `npm run balance`, and `npm run balance campaign` for the whole game. Right now a casual bot needs 1 or 2 tries for most early levels, 2 to 5 later on, and 6 or 7 for the last two. That is about 55 runs for the whole game, and it was 59 before shields.
+- After changing numbers, run `npm run balance`, and `npm run balance campaign` for the whole game. Right now a casual bot needs 1 or 2 tries for most early levels, 2 to 5 later on, and 5 to 9 for the last two. That is about 57 runs for the whole game, and it was 59 before shields.
 - Each character type is one merged mesh drawn many times. New characters should go through `bake()` in `src/models.ts`, which also adds the surfaces and crease shading.
 - Surfaces (cloth, metal, fur, ice and so on) are a list in `src/surface.ts`. A color gets its usual surface by itself, and `of('metal', part)` picks another one.
 - The outfits are in `src/mobs.ts`. Mosskeep's are in there already, but that world is not in the game. The bridge wears the plain ones from `models.ts`.
-- Boss tricks: numbers are `TRICKS` in `src/config.ts`. `Prop` in `src/sim.ts` is one thing on the road, and `moveProps()` decides when a boss does his trick. A new boss needs his own function there, like `callMushrooms()`, and a picture in `addProp()` in `src/pixel/render.ts`. Strong squads kill a boss before he arrives, so a trick has to start from lost HP too, not only from being close.
+- Boss tricks: numbers are `TRICKS` in `src/config.ts`. `Prop` in `src/sim.ts` is one thing on the road, and `moveProps()` decides when a boss does his trick. Things that guard a boss go through `setUp()`, and attacks are picked in `pickMove()` (spikes, quake). Sand Maw's digging is `dig()`. Pictures are in `addProp()` in `src/pixel/render.ts`. Strong squads kill a boss before he arrives, so a trick has to start from lost HP too, not only from being close.
 - Lane swaps: timing is `SWAP` in `src/config.ts`, which levels and when is `SWAPS` in `src/levels.ts`, and `moveLanes()` in `src/sim.ts` does it. `sim.lanes` changes during a run, so always read it fresh.
 - Numbers for the new zombies are `SHIELDS`, `PUFFBALL` and `HUGGER` in `src/config.ts`. How many show up, and from which level, is `SPECIALS`, `specials()` and `shieldFor()` in `src/levels.ts`.
 - Bosses are in `src/bosses.ts`. The part inside `weaponArm()` is what swings. Who appears in which level is decided in `makeLevel()` in `src/levels.ts`.

@@ -143,6 +143,75 @@ export const TRICKS = {
     near: -20,
     hurt: 0.7,
   },
+  /** DJ Spore: while they play, zombies hurry and runners keep coming. */
+  speaker: {
+    hp: 0.035,
+    radius: 0.85,
+    grow: 0.35,
+    z: 0.1,
+    calls: [0.75, 0.4],
+    near: -12,
+    tempo: 1.25,
+    /** Seconds between two runners. */
+    runner: 2,
+  },
+  /** Mecha Cap: each one makes him rest less between swings. */
+  battery: {
+    hp: 0.035,
+    radius: 0.85,
+    grow: 0.35,
+    z: 0.1,
+    calls: [0.75, 0.4],
+    near: -12,
+    speed: 0.3,
+  },
+  /** Frost Queen: blocks that circle her and stop bullets. Like a shield, every bullet takes 1 off. They do not guard her otherwise. */
+  ice: {
+    radius: 0.85,
+    count: 4,
+    /** Hits for each block, as seconds of fire from the whole squad, and the fewest it can have. */
+    seconds: 0.8,
+    least: 10,
+    /** The circle: how wide, how deep, and how fast it turns. */
+    wide: 2.7,
+    deep: 1.5,
+    turn: 1.3,
+    times: 3,
+    every: 8,
+    near: -22,
+    hurt: 0.85,
+  },
+};
+
+/** Prickles shoots spikes along lines you can see coming. Every third attack is a normal swing. */
+export const SPIKES = {
+  /** Space between two lines. */
+  gap: 2.5,
+  /** Half the width of a line. */
+  half: 0.55,
+  speed: 34,
+  /** How many soldiers one spike takes at most. */
+  most: 2,
+};
+
+/** Sand Maw digs in from time to time. Nothing can hit him down there, and he heals. */
+export const DIG = {
+  time: 2.5,
+  /** How much of his HP comes back each time. Less and less. */
+  heals: [0.1, 0.07, 0.04, 0.02],
+  /** The first time he is down to this much HP. */
+  hurt: 0.75,
+  /** Seconds above ground before the next one. */
+  every: 9,
+  /** He tunnels this fast while he is still on his way. */
+  speed: 5,
+};
+
+/** His first attack and every third one after it, Big Frost shakes the whole road. There is nowhere to dodge to. */
+export const QUAKE = {
+  /** How much of the squad it takes, and the most it ever takes. Never the last soldier. */
+  share: 0.1,
+  most: 5,
 };
 
 export const BOSS = {
